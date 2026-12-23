@@ -1188,7 +1188,7 @@ body[data-route=overview] .overview-site-balance{margin:10px 0}.overview-balance
 /* Approved overview design system (OV-02..34). Route scoped; shared data
    and other route geometry are not changed by these presentation rules. */
 body[data-route=overview][data-theme]{
- --ov-pv:#EAB308;--ov-pv2:#F59E0B;--ov-load:#3B82F6;--ov-battery:#22C55E;--ov-grid:#A855F7;--ov-generator:#EC4899;--ov-soc:#06B6D4;
+ --ov-pv:#EAB308;--ov-pv2:#EA580C;--ov-load:#3B82F6;--ov-battery:#22C55E;--ov-grid:#A855F7;--ov-generator:#EC4899;--ov-soc:#06B6D4;
 }
 body[data-route=overview][data-theme] .rv7{
  --v7-pv:var(--ov-pv);--v7-pv2:var(--ov-pv2);--v7-load:var(--ov-load);--v7-battery:var(--ov-battery);--v7-grid:var(--ov-grid);--v7-soc:var(--ov-soc);--v7-gap:12px;
@@ -1923,3 +1923,23 @@ body[data-route=pv] .solar-analysis>.solar-mppt-history{grid-column:1/-1}
 
 .rv7-deye [data-node="bus"][data-status="alarm"] .rv7-deye-hub-status{fill:#865d00}
 
+
+/* Overview redesign: bottom engineering section, data-freshness pill, three-method residual strip. */
+.overview-engineering-host{margin-top:16px}
+.rv7-engineering-section{padding:0}
+.rv7-engineering-summary{cursor:pointer;list-style:none;padding:14px 18px;font-size:16px;font-weight:770;letter-spacing:-.02em;color:var(--v7-ink)}
+.rv7-engineering-summary::-webkit-details-marker{display:none}
+.rv7-engineering-summary::after{content:"▾";float:right;color:var(--v7-muted)}
+.rv7-engineering-section[open]>.rv7-engineering-summary::after{content:"▴"}
+.rv7-engineering-section>.rv7-engineer{padding:0 18px 16px}
+.rv7-engineering-section .overview-module-settings,.rv7-engineering-section .rv7-layout-settings{margin:0}
+.rv7-freshness{background:var(--v7-battery-soft);color:var(--v7-battery);border:1px solid transparent}
+.rv7-freshness[data-fresh=false]{background:var(--v7-load-soft);color:var(--v7-load)}
+.rv7-chart-gear{margin-left:6px;min-width:32px;padding-inline:8px}
+body[data-route=overview] .overview-methods-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}
+body[data-route=overview] .overview-methods-title{grid-column:1/-1;font-size:14px}
+body[data-route=overview] .overview-methods-row>.overview-profile-description{grid-column:1/-1}
+body[data-route=overview] .overview-methods-tile{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--ux-line,#dce6f2);border-radius:8px;background:var(--ux-subtle,#f6f8fa)}
+body[data-route=overview] .overview-methods-tile>strong{font-size:20px;font-variant-numeric:tabular-nums}
+body[data-route=overview] .overview-methods-hint{font-size:11px;color:var(--ux-muted,#617891)}
+@media(max-width:600px){body[data-route=overview] .overview-methods-row{grid-template-columns:1fr}}

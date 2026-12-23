@@ -1,10 +1,14 @@
-base=3cee1c13956eac6129f27a1f0f067d379a9866df
-common_power_history.py
-weather_pv_blueprint.py
+base=f1d10e9434f5eee27337d81480a596ba851c7f4f
+full_register_scan.py
+paired_capture.py
+app.py
+core_blueprint.py
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
 static/rakurs-chart.js
+static/rakurs-overview.bundle.css
 static/rakurs-v7-model.js
+static/rakurs-v7.css
 static/rakurs-v7.js
 templates/index.html

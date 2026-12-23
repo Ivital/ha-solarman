@@ -116,8 +116,8 @@ def catalog():
 
 def status():
     from .app import (
-        HOST, SCHEMA, cached_read, collector_health, mysql_transport_state, read_cache_ttl,
-        serialize, status_inventory, telemetry_observations,
+        HOST, SCHEMA, cached_read, collector_health, mysql_transport_state, poll_error_share,
+        read_cache_ttl, serialize, status_inventory, telemetry_observations,
     )
     devices, signals, sample = cached_read(
         ("status_inventory",), read_cache_ttl("RAKURS_STATUS_CACHE_SECONDS", 5),
@@ -127,6 +127,10 @@ def status():
     collector = collector_health()
     observation = telemetry_observations()
     collector["telemetry_decoder_ready"]=observation["decoder_ready"]
+    try:
+        collector["poll_error_1h"]=cached_read(("poll_error_1h",), 60, poll_error_share)
+    except Exception:
+        collector["poll_error_1h"]=None
     return jsonify({
         "data_source": "mysql", "mode": "real", "database": SCHEMA,
         "mysql_host": HOST,

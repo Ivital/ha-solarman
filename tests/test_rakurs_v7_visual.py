@@ -165,9 +165,9 @@ if __name__ == '__main__':
                     assert "Архів" in page.locator(".rv7-pill").first.inner_text()
                     assert "Онлайн" not in page.locator(".rv7-top").inner_text()
                     assert page.locator(".rv7 [data-node='pv1']").count() == 2
-                    assert page.locator(".rv7 .rv7-engineer").count() == 0
+                    assert page.locator(".rv7-engineering-section[open]").count() == 0
                     assert page.locator(".rv7-warnings").count() == 0
-                    assert "Що саме потребує перевірки" not in page.locator(".rv7").inner_text()
+                    assert "Що саме потребує перевірки" not in page.locator(".rv7:not(.overview-engineering-host)").inner_text()
                     image = OUT / f"{name}_{theme}_viewport.png"
                     page.screenshot(path=str(image), full_page=False, animations="disabled")
                     verify_looks_nonblank(image)
@@ -285,14 +285,13 @@ if __name__ == '__main__':
             print("RAKURS_ECHARTS_REAL_CANVAS_LINKED_CURSOR_ZOOM_CLICK=PASS")
 
             # Dedicated engineering workspace, both physical device reports and registers.
-            page.get_by_role("tab", name="Інженерний режим").click()
+            page.locator("#rv7-engineering > summary").click()
             assert page.locator(".rv7-engineer").is_visible()
             assert page.locator(".rv7-engineer tbody tr").count() == 5
             assert "Спільний вузол" in page.locator(".rv7-engineer").inner_text() or \
                    "Відмінні звіти" in page.locator(".rv7-engineer").inner_text()
             assert page.locator(".rv7-engineer a[href='#/registers']").count() == 1
             page.screenshot(path=str(OUT / "mobile_engineering.png"), full_page=True)
-            page.get_by_role("tab", name="Огляд").click()
             assert page.locator(".rv7-diagram-card").is_visible()
             print("V7_BROWSER_ENGINEER_MODE_AND_RETURN=PASS")
 

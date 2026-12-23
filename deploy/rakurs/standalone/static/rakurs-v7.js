@@ -49,6 +49,7 @@
   if(!scope||scope.cancelled)return;
   scope.cancelled=true;
   if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
+  if(scope.ageTimer!=null){root.clearInterval(scope.ageTimer);scope.ageTimer=null;}
   if(scope.flowFrame)root.cancelAnimationFrame(scope.flowFrame);
   scope.flowFrame=0;
   scope.disposeMotion?.();
@@ -59,7 +60,7 @@
   // Sever route-owned callbacks after cleanup, including the closure graph
   // reached by a native observer or an archive request finishing later.
   scope.disposeMotion=null;scope.onDispose=null;scope.dialogClose=null;
-  scope.pausePlayback=null;scope.canAutoRefresh=null;scope.selectProfile=null;scope.highlightInterval=null;scope.energyInterval=null;
+  scope.pausePlayback=null;scope.canAutoRefresh=null;scope.engineeringNode=null;scope.selectProfile=null;scope.highlightInterval=null;scope.energyInterval=null;
   scope.updateLive=null;scope.refreshHistory=null;scope.config=null;scope.host=null;
  }
  const classes={pv1:"pv",pv2:"pv",inv1:"bus",inv2:"bus",bus:"bus",load:"load",battery:"battery",grid:"grid"};
@@ -788,13 +789,13 @@
    });
   }
  }
- function engineering(container,snap){
-  const zone=h("div","rv7-engineer");
-  const head=h("div","rv7-card rv7-engineer-head");
-  put(head,h("h2","","Інженерний режим"),
-   h("p","","Джерела, відмінності показників і регістри · тільки читання"));
-  zone.appendChild(head);
-  const card=h("section","rv7-card"),box=h("div","rv7-engineer-table");
+ function engineering(snap){
+  // Bottom-of-page, collapsed by default: source table, settings and equipment links.
+  const zone=h("details","rv7-card rv7-engineering-section");zone.id="rv7-engineering";
+  zone.appendChild(h("summary","rv7-engineering-summary","Інженерний режим"));
+  const body=h("div","rv7-engineer");zone.appendChild(body);
+  body.appendChild(h("p","rv7-layout-help","Джерела, відмінності показників, налаштування огляду й регістри · тільки читання"));
+  const card=h("section","rv7-engineer-sources"),box=h("div","rv7-engineer-table");
   const table=h("table"),tr=h("tr");
   for(const text of ["Показник","Deye №1","Deye №2","Статус"])
    tr.appendChild(h("th","",text));
@@ -818,8 +819,8 @@
    ["modbus","Modbus"],["history","Історія"],["events","Події"]]){
    const link=h("a","rv7-link",text);link.href="#/"+route;nav.appendChild(link);
   }
-  card.appendChild(nav);zone.appendChild(card);
-  container.appendChild(zone);
+  card.appendChild(nav);body.appendChild(card);
+  return zone;
  }
  // Convert a calendar date to the end of that day in Europe/Kyiv,
  // including summer/winter time independently of the browser's timezone.
@@ -993,6 +994,7 @@
   }
   scope.onDispose=()=>{stopPlayback();disposeChart();};scope.pausePlayback=stopPlayback;scope.canAutoRefresh=()=>!scope.cancelled&&!explicitSelection&&timer===null&&!scope.dialogClose&&!scope.historyBusy
    &&!scope.host?.querySelector(".rv7-layout-settings[open],.rv7-custom-period[open]")
+   &&!scope.engineeringNode?.querySelector(".rv7-layout-settings[open],.overview-module-settings[open]")
    &&!(document.fullscreenElement&&scope.host?.contains(document.fullscreenElement))
    &&!(scope.host?.contains(document.activeElement)&&document.activeElement?.matches("input,select,textarea,[contenteditable=true]"));
   play.addEventListener("click",()=>{
@@ -1457,23 +1459,23 @@
   statuses.appendChild(linkState);
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.uiTime(snap.updated_at_utc):"");
   statuses.appendChild(statusDate);
+  const freshness=h("span","rv7-pill rv7-freshness");freshness.setAttribute("role","status");
+  const ageWords=ms=>{const sec=Math.max(0,Math.round(ms/1000));return sec<90?sec+" с тому":sec<5400?Math.round(sec/60)+" хв тому":Math.round(sec/3600)+" год тому";};
+  const paintFreshness=()=>{
+   const stamp=Date.parse(config.status?.collector?.last_success_utc?String(config.status.collector.last_success_utc).replace(" ","T")+(/[zZ]|[+-]\d\d:?\d\d$/.test(String(config.status.collector.last_success_utc))?"":"Z"):snap.updated_at_utc);
+   const share=config.status?.collector?.poll_error_1h;
+   const parts=[];
+   if(Number.isFinite(stamp)){const age=Date.now()-stamp;freshness.dataset.fresh=String(age<=120000);parts.push("Дані оновлено "+ageWords(age));}
+   if(share&&Number.isFinite(Number(share.share_pct)))parts.push("помилок опитування за годину "+M.uiNumber(Number(share.share_pct),2)+"%");
+   freshness.textContent=parts.join(" · ");freshness.hidden=!parts.length;
+   freshness.title=share?"Запитів за останню годину: "+share.requests+"; невдалих: "+share.failed+". Невдалий запит — таймаут або відмова шлюзу, дані з нього не отримано.":"";
+  };
+  paintFreshness();scope.ageTimer=root.setInterval(paintFreshness,5000);scope.paintFreshness=paintFreshness;
+  statuses.appendChild(freshness);
   if(config.status?.collector?.enabled===false){linkState.classList.add("is-polling-off");linkState.textContent="Опитування вимкнено";}
   put(top,heading,statuses);app.appendChild(top);
-  const tabs=h("div","rv7-tabs");tabs.setAttribute("role","tablist");
-  for(const [value,label] of [["overview","Огляд"],["engineer","Інженерний режим"]]){
-   const button=h("button","rv7-tab",label);button.type="button";button.dataset.rv7Mode=value;
-   button.setAttribute("role","tab");
-   button.setAttribute("aria-selected",String(mode===value));
-   button.addEventListener("click",()=>{mode=value;render(host,config);});
-   tabs.appendChild(button);
-  }
-  const workspaceNav=h("div","rv7-workspace-nav"),shortcuts=h("nav","rv7-shortcuts");shortcuts.setAttribute("aria-label","Швидкий доступ");
-  for(const [route,label] of [["events","Події"],["system","Стан"]]){const link=h("a","rv7-shortcut",label);link.href="#/"+route;shortcuts.appendChild(link);}
-  put(workspaceNav,tabs,shortcuts);app.appendChild(workspaceNav);
-  const sectionNav=config.overviewNavigation?.();if(sectionNav)app.appendChild(sectionNav);
   const layout=h("div","rv7-layout");app.appendChild(layout);
-  if(mode==="engineer")engineering(layout,snap);
-  else{
+  {
    const shell=h("div","rv7-shell"),leftColumn=h("div","rv7-overview-left");
    const diagramCard=h("section","rv7-card rv7-diagram-card");
    const dh=h("div","rv7-card-head");
@@ -1549,6 +1551,7 @@
     frameQuality.dataset.review=String(balance.review===true);
     const indication=M.uiBalanceReview(balance,balanceReviewSettings);
     frameQuality.dataset.severity=indication.severity;
+    root.dispatchEvent(new root.CustomEvent("rakurs:balance-method",{detail:{key:"instant",pct:balance.state==="available"&&Number.isFinite(indication.pct)?indication.pct:null}}));
     const summary=h("div","rv7-frame-summary"),label=h("strong","",balance.estimated?"Орієнтовний баланс":"Миттєвий баланс"),note=h("small","rv7-frame-note");
     const reasons={missing:"Недостатньо синхронних показників",unit_mismatch:"Несумісні одиниці",unaligned:"Різний час показників",conflict:"Розбіжність спільних звітів",invalid:"Некоректні значення"};
     const link=h("a","rv7-link","Аналітика інверторів");link.href="#/parallel";
@@ -1755,8 +1758,16 @@
    const resetThresholds=h("button","rv7-range","Відновити пороги");resetThresholds.type="button";
    resetThresholds.onclick=()=>{balanceReviewSettings=M.uiBalanceSettings(null);for(const [key,field] of Object.entries(thresholdFields))field.value=String(balanceReviewSettings[key]);saveBalanceSettings();paintBalance();thresholdStatus.textContent="Стандартні пороги відновлено.";};
    put(thresholdBox,applyThresholds,resetThresholds,thresholdStatus);
-   put(panel,settingsRows,reset,thresholdBox);options.appendChild(panel);chartCard.appendChild(options);applyDensity();drawSettings();
+   put(panel,settingsRows,reset,thresholdBox);options.appendChild(panel);applyDensity();drawSettings();
    layout.appendChild(shell);
+   const engineeringNode=engineering(snap);
+   scope.engineeringNode=engineeringNode;
+   engineeringNode.querySelector(".rv7-engineer").prepend(options);
+   scope.openEngineering=()=>{engineeringNode.open=true;engineeringNode.scrollIntoView?.({block:"start"});};
+   const gear=h("button","rv7-range rv7-chart-gear","⚙");gear.type="button";gear.title="Налаштування графіків";gear.setAttribute("aria-label","Налаштування графіків і порогів — Інженерний режим");
+   gear.onclick=()=>scope.openEngineering();
+   chartCard.querySelector(".rv7-card-head")?.appendChild(gear);
+   if(typeof config.mountEngineering==="function")config.mountEngineering(engineeringNode);else app.appendChild(engineeringNode);
    // Shared report discrepancies are engineering details, not overview notifications.
    function refreshWarnings(){
    foot.querySelector(".rv7-warnings")?.remove();
@@ -1768,7 +1779,7 @@
     const summary=h("span","","Доступність даних: "+count);
     const open=h("button","rv7-link","Діагностика");
     open.type="button";
-    open.addEventListener("click",()=>{mode="engineer";render(host,config);});
+    open.addEventListener("click",()=>scope.openEngineering?.());
     put(item,h("span","rv7-notice-icon","ⓘ"),summary,open);
     notices.appendChild(item);
      const details=h("details","rv7-warning-details");
@@ -1795,6 +1806,7 @@
     linkState.textContent=config.status?.collector?.enabled===false?"Опитування вимкнено":link.link;
     statusDate.textContent=next.updated_at_utc?M.uiTime(next.updated_at_utc):"";
     statusDate.title=next.updated_at_utc||"";
+    snap=next;paintFreshness();
     frameMeta.textContent=frameCaption(next);
     paint();refreshWarnings();
     if(next.updated_at_utc)config.onArchiveDay?.(kyivDay(next.updated_at_utc),next.updated_at_utc,true,true);
