@@ -1674,6 +1674,9 @@ def run():
                     # One section, two methods: power is the default, the counters profile is one click away.
                     energy=gen_page.locator(".rakurs-energy-section")
                     assert energy.get_by_role("button",name="За потужністю").get_attribute("aria-pressed")=="true"
+                    # The selected method must look selected: different background from the idle one.
+                    chip=lambda name:energy.get_by_role("button",name=name).evaluate("el=>getComputedStyle(el).backgroundColor")
+                    assert chip("За потужністю")!=chip("За лічильниками"),"selected energy method is not visually distinct"
                     assert balance.is_visible() and energy.locator(".rakurs-energy-body").first.is_hidden()
                     energy.get_by_role("button",name="За лічильниками").click()
                     assert balance.is_hidden() and energy.get_by_role("button",name="За лічильниками").get_attribute("aria-pressed")=="true"
@@ -1843,7 +1846,8 @@ def run():
                     grids=[q["grid"] for q in common]
                     assert len(grids)>=2 and grids[-1]==["utc5"] and all(g==["utc1"] for g in grids[:-1]),common
                     # Minute chunks stay inside the window; the cached five-minute request covers all of it.
-                    assert common[-1]["start"]==common[0]["start"] and all(q["end"]<=common[-1]["end"] for q in common),common
+                    # Chunks are fetched in parallel, so their arrival order is not fixed: compare against the earliest start.
+                    assert common[-1]["start"]==min(q["start"] for q in common) and all(q["end"]<=common[-1]["end"] for q in common),common
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length>=3&&lines.every(s=>s.data.length>200&&s.data.length<400&&s.data.some(p=>p[1]!==null));}""")
                     print("RAKURS_OVERVIEW_MINUTE_GRID_FALLBACK_TO_FIVE_MINUTES=PASS")
                 finally:
