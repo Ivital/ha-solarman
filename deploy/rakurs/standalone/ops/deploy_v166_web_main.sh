@@ -143,6 +143,10 @@ load_plan(){
                         [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == c60929651439bda6a2ab5d6f292c66ad213719d0 ]]
                         [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == de62dc8e4e3b617aac27a7ea858df0e666f6911c ]]
                         INCIDENT_STORE=1 ;;
+                    1f020ec66ee8929144a5bc8590115334f7f5daf5)
+                        # Identity-variant evidence predicate only; the incident journal already exists.
+                        [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == de62dc8e4e3b617aac27a7ea858df0e666f6911c ]]
+                        [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 3f8ee954eb2d46d03af4d49e552f1a3105881360 ]] ;;
                     *) echo UNSUPPORTED_MONITOR_TRANSITION; exit 1 ;;
                 esac
                 MONITOR=1 ;;
