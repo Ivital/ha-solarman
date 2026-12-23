@@ -17,8 +17,6 @@ const systemVersion = routeVersion("rakurs-system-routes.js");
 const registerVersion = routeVersion("rakurs-register-routes.js");
 const css = fs.readFileSync(path.join(root, "static/clarity-ui-20261124.css"), "utf8");
 const chartCss = fs.readFileSync(path.join(root, "static/parallel-twin-20261125.css"), "utf8");
-const energyBoardJs = fs.readFileSync(path.join(root,"static/rakurs-energy-board-20261126.js"),"utf8");
-const energyBoardCss = fs.readFileSync(path.join(root,"static/rakurs-energy-board-20261126.css"),"utf8");
 const html = fs.readFileSync(path.join(root, "templates/index.html"), "utf8");
 const reference = JSON.parse(fs.readFileSync(path.join(root, "static/register-reference-v1053.json"), "utf8"));
 const colorCss = fs.readFileSync(path.join(root, "static/rakurs-color-20261125.css"), "utf8");
@@ -92,7 +90,7 @@ const fields = Array.from({length: 160}, (_, i) => ({
   registers_json: JSON.stringify([i]), value_decimal: String(i + 1),
   value_text: null, unit: "W", quality: "generated"
 }));
-function prepare(mode = "seeded") {
+function prepare(mode = "seeded", options = {}) {
   const main = new Node("main");
   main.dataset.initialMode = "real";
   const ssr = new Node("div");
@@ -220,13 +218,14 @@ function prepare(mode = "seeded") {
       : {events:[],devices:[],batches:[]};
     return {ok:true,json:async () => data};
   }
+  const v7Calls=[];
   const sandbox = {
-    window:{location:loc,addEventListener:(name,fn)=>{events[name]=fn;}},
+    window:{location:loc,addEventListener:(name,fn)=>{events[name]=fn;},
+      ...(options.v7?{RakursV7:{enabled:()=>true,render(host,opts){v7Calls.push({host,opts});}}}:{})},
     location:loc,document:doc,fetch,localStorage,
     URLSearchParams,Number,Date,String,Array,Set,Math,
     encodeURIComponent,console:{warn(){}},setTimeout:()=>0
   };
-  vm.runInNewContext(energyBoardJs,{window:sandbox.window},{filename:"rakurs-energy-board-20261126.js"});
   vm.runInNewContext(fs.readFileSync(path.join(root,"static/rakurs-v7-model.js"),"utf8"),sandbox,{filename:"rakurs-v7-model.js"});
   const requestedModules=[];
   doc.head={appendChild(script){
@@ -239,7 +238,7 @@ function prepare(mode = "seeded") {
     script.onload();
   }};
   vm.runInNewContext(js,sandbox,{filename:"app-parallel-twin-20261125.js"});
-  return {main,nav,events,loc,fetchCalls,ssr,elements,body,storage,requestedModules};
+  return {main,nav,events,loc,fetchCalls,ssr,elements,body,storage,requestedModules,v7Calls};
 }
 async function settle() {
   await new Promise(resolve => setTimeout(resolve,60));
@@ -285,12 +284,6 @@ async function run() {
   assert(!html.includes("/static/rakurs-energy-board-20261126.js"));
   assert(!html.includes("/static/rakurs-energy-board-20261126.css"));
   assert(html.indexOf("rakurs-v7.js")<html.indexOf("app-parallel-twin-20261125.js"));
-  assert(energyBoardCss.includes(".energy-board-inspector[hidden]"));
-  assert(energyBoardCss.includes(".energy-board .energy-board-wire-title,"));
-  console.log("CLARITY_MINIMAL_BOARD_NO_EXPLANATORY_TEXT=PASS");
-  assert(energyBoardCss.includes(".energy-board-map") && 
-    energyBoardCss.includes("prefers-reduced-motion"));
-  console.log("CLARITY_SYSTEM_DIAGRAM_FIRST_ASSETS=PASS");
   assert(html.includes('id="refresh-data"'));
   assert(!html.includes("dashboard-toolbar-ssr"));
   assert(colorCss.includes(".dashboard-options") && !colorCss.includes(".nav-search") &&
@@ -334,235 +327,6 @@ async function run() {
     "All SVG chart surfaces must occupy available card width");
   console.log("CLARITY_CORRECT_CHART_LAYOUT=PASS");
   assert(!/Тестові дані|СИМУЛЯЦІЯ|ДЕМО/i.test(html));
-  const boardWindow={};
-  vm.runInNewContext(energyBoardJs,{window:boardWindow},{filename:"rakurs-energy-board-20261126.js"});
-  const separate=boardWindow.RakursEnergyBoard.snapshot({
-    devices:[
-      {device_key:"inv1",slot_no:1,values:{pv_power:latest.pv_power,
-        battery_soc:latest.battery_soc}},
-      {device_key:"inv2",slot_no:2,values:{pv_power:{...latest.pv_power,value_decimal:"7.7"},
-        battery_soc:{...latest.battery_soc,value_decimal:"73.8"}}}
-    ],
-    selectedDeviceKey:"inv1",mode:"system",
-    status:{collector_active:false,physical_topology_verified:false}});
-  assert.equal(separate.devices.length,2);
-  assert.equal(separate.confirmed,false);
-  assert.equal(separate.values.pv_power.value_decimal,"5.1",
-    "System must show independently scoped values, NOT a fabricated sum");
-  assert.equal(boardWindow.RakursEnergyBoard.metric(separate.values,"battery_soc"),72,
-    "Never sum shared battery SOC across inverters");
-  assert.equal(boardWindow.RakursEnergyBoard.metric(separate.values,"load_power"),null);
-  assert(!energyBoardJs.includes("comparisonWire("),
-    "The UI must not redraw physically shared nodes as independent physical branches");
-  assert(!energyBoardJs.includes("is-comparison-wire"));
-
-  assert.equal(boardWindow.RakursEnergyBoard.flowState("grid",2).direction,"←");
-  assert.equal(boardWindow.RakursEnergyBoard.flowState("grid",-2).direction,"→");
-  assert.equal(boardWindow.RakursEnergyBoard.flowState("grid",0).active,false);
-  assert.equal(boardWindow.RakursEnergyBoard.flowState("battery",-1.3).caption,"Заряд");
-  assert.equal(boardWindow.RakursEnergyBoard.flowState("battery",1.3).caption,"Розряд");
-  const noDevice=boardWindow.RakursEnergyBoard.snapshot({
-    devices:[],fallbackValues:latest,selectedSlotNo:1,status:{collector_active:true,physical_topology_verified:true}});
-  assert.equal(noDevice.devices.length,0,"Unavailable MySQL API must not invent a device");
-  assert.equal(noDevice.confirmed,false,"No actual registered devices may ever show LIVE");
-  console.log("CLARITY_FLOW_DIRECTIONS_AND_NO_FABRICATED_DEVICES=PASS");
-  const freshNow=new Date().toISOString();
-  const freshValues={pv_power:{...latest.pv_power,observed_at_utc:freshNow}};
-  const statusConfirmed={collector_active:true,physical_topology_verified:true};
-  const mixedFresh=boardWindow.RakursEnergyBoard.snapshot({
-    devices:[
-      {device_key:"inv1",slot_no:1,values:freshValues},
-      {device_key:"inv2",slot_no:2,values:latest}
-    ],mode:"system",status:statusConfirmed});
-  assert.equal(mixedFresh.confirmed,false,"Stale second Deye must disable system animation");
-  const bothFresh=boardWindow.RakursEnergyBoard.snapshot({
-    devices:[
-      {device_key:"inv1",slot_no:1,values:freshValues},
-      {device_key:"inv2",slot_no:2,values:freshValues}
-    ],mode:"system",status:statusConfirmed});
-  assert.equal(bothFresh.confirmed,true,"Both physically confirmed, fresh devices can be animated");
-  console.log("CLARITY_LIVE_REQUIRES_TWO_FRESH_REGISTERED_DEVICES=PASS");
-  const onlySecond=boardWindow.RakursEnergyBoard.snapshot({
-    devices:[{device_key:"inv2",slot_no:2,values:{pv_power:latest.pv_power}}],
-    selectedDeviceKey:"inv2",selectedSlotNo:2,status:{collector_active:false}});
-  const host=new Node("div");
-  const doc={createElement:tag=>new Node(tag)};
-  boardWindow.RakursEnergyBoard.render(host,{document:doc,
-    devices:onlySecond.devices,selectedDeviceKey:"inv2",selectedSlotNo:2,
-    status:{collector_active:false},mode:"system"});
-  const pv1=byClass(host,"energy-board-source")[0];
-  assert(pv1.childNodes.some(x=>String(x.textContent||"")==="☀"));
-  assert(descendants(pv1).some(x=>String(x.textContent||"")==="—"),
-    "Missing first Deye must never inherit Deye 2 PV");
-  console.log("CLARITY_NO_SHARED_BATTERY_AGGREGATION_OR_INVENTED_DEVICE=PASS");
-  const compareHost=new Node("div");
-  const sampleDeye1={...latest,grid_power:{...latest.grid_power,value_decimal:"2"},
-    battery_power:{...latest.battery_power,value_decimal:"1.3"}};
-  const sampleDeye2={...latest,load_power:{...latest.load_power,value_decimal:"6.816"},
-    grid_power:{...latest.grid_power,value_decimal:"-2"},
-    battery_power:{...latest.battery_power,value_decimal:"-1.385"},
-    battery_soc:{...latest.battery_soc,value_decimal:"73.8"}};
-  boardWindow.RakursEnergyBoard.render(compareHost,{document:doc,
-    devices:[
-      {device_key:"inv1",slot_no:1,values:sampleDeye1},
-      {device_key:"inv2",slot_no:2,values:sampleDeye2}
-    ],selectedDeviceKey:"inv2",mode:"system",
-    status:{collector_active:false,physical_topology_verified:false}});
-  const sharedNodes=byClass(compareHost,"energy-board-node");
-  assert.equal(sharedNodes.length,3,"There is ONE physical load, ONE grid and ONE battery");
-  assert.equal(byClass(compareHost,"energy-board-source").length,2,
-    "Only PV arrays are separate, one for each Deye");
-  assert.equal(byClass(compareHost,"energy-board-wire").length,5,
-    "Two PV links and exactly three common-node links");
-  const outputZone=byClass(compareHost,"energy-board-outputs")[0];
-  const branches=byClass(outputZone,"energy-board-output-row");
-  assert(outputZone && branches.length===3,
-    "One common output zone must contain all three bus branches");
-  const keys=["house","battery","grid"];
-  branches.forEach((branch,index)=>{
-    assert(branch.className.includes("output-"+keys[index]));
-    assert.equal(branch.childNodes.length,2,
-      "Physical output row must keep its wire adjacent to its destination card");
-    assert(branch.childNodes[0].className.includes("wire-"+keys[index]));
-    assert(branch.childNodes[1].className.includes("energy-board-"+keys[index]));
-    assert.equal(byClass(branch,"energy-board-wire").length,1);
-    assert.equal(byClass(branch,"energy-board-node").length,1);
-  });
-  assert.equal(byClass(compareHost,"source-wires")[0].childNodes.length,2);
-  console.log("CLARITY_MOBILE_PAIRED_BRANCH_DOM=PASS");
-  assert.equal(byClass(compareHost,"energy-board-wire-lane").length,0,
-    "One physical common node must NOT split into per-Deye physical flow lanes");
-  assert.equal(byClass(compareHost,"energy-board-reading-row").length,0,
-    "Two telemetry reports must NOT be represented as two physical loads");
-  assert.equal(byClass(compareHost,"energy-board-shared-tag").length,0,
-    "No repeated common/shared physical node tags in card faces");
-  const house=sharedNodes.find(node=>node.className.includes("energy-board-house"));
-  assert.equal(byClass(house,"energy-board-node-value").length,1,
-    "Common load must have ONE displayed reference figure");
-  assert(byClass(house,"energy-board-node-value")[0].textContent.includes("6,816"),
-    "System mode uses clearly labeled selected Deye report; NOT an invented system total");
-  assert(!descendants(house).some(node=>
-    String(node.textContent||"").includes("Архів Deye №2")),
-    "Archive source details must not clutter the card");
-  assert(!descendants(house).some(node=>
-    String(node.textContent||"").includes("покази Deye різні")));
-  const hiddenDetails=byClass(compareHost,"energy-board-inspector")[0];
-  assert.equal(hiddenDetails.hidden,true,"No explanatory panel until a node is selected");
-  house.listeners.click();
-  assert.equal(hiddenDetails.hidden,false);
-  const details=byClass(compareHost,"energy-board-inspector-description")[0].textContent;
-  assert(details.includes("Deye №1: 6,4")&&details.includes("Deye №2: 6,816"),
-    "Both inverter reports remain available on click, as diagnostics of ONE shared load");
-  const battery=sharedNodes.find(node=>node.className.includes("energy-board-battery"));
-  assert.equal(byClass(battery,"energy-board-node-value").length,1);
-  assert(descendants(battery).some(node=>String(node.textContent||"").includes("SOC 73,8")));
-  battery.listeners.click();
-  const batteryInfo=byClass(compareHost,"energy-board-inspector-description")[0].textContent;
-  assert(batteryInfo.includes("SOC 72")&&batteryInfo.includes("SOC 73,8"));
-  const grid=sharedNodes.find(node=>node.className.includes("energy-board-grid"));
-  grid.listeners.click();
-  const sharedGridWire=byClass(compareHost,"wire-grid");
-  assert.equal(sharedGridWire.length,1,"Shared power grid has only ONE connection");
-  assert(sharedGridWire[0].className.includes("no-flow"),
-    "Opposite report signs cannot be rendered as a known common-grid direction");
-  assert.equal(byClass(sharedGridWire[0],"energy-board-direction")[0].textContent,"—");
-  assert.equal(byClass(grid,"energy-board-node-detail").length,0,
-    "Keep unconfirmed direction out of the visible grid card");
-  assert(byClass(compareHost,"wire-grid")[0].attributes["aria-label"].includes("Напрямок невідомий"),
-    "Keep unconfirmed flow meaning accessible from the inactive connection");
-  const selectedOneHost=new Node("div");
-  boardWindow.RakursEnergyBoard.render(selectedOneHost,{document:doc,
-    devices:[
-      {device_key:"inv1",slot_no:1,values:sampleDeye1},
-      {device_key:"inv2",slot_no:2,values:sampleDeye2}
-    ],selectedDeviceKey:"inv1",mode:"1",
-    status:{collector_active:false,physical_topology_verified:false}});
-  const selectedHouse=byClass(selectedOneHost,"energy-board-house")[0];
-  assert(byClass(selectedHouse,"energy-board-node-value")[0].textContent.includes("6,4"));
-  assert.equal(byClass(selectedOneHost,"energy-board-node").length,3);
-  assert.equal(byClass(compareHost,"energy-board-legend").length,0,
-    "Remove redundant explanatory legend");
-  assert.equal(byClass(compareHost,"energy-board-flow-track").length,5);
-  const gridTrack=byClass(sharedGridWire[0],"energy-board-flow-track")[0];
-  assert(gridTrack);
-  assert.equal(byClass(sharedGridWire[0],"energy-board-flow-particle").length,0,
-    "No movement for conflicting grid directions");
-  const batteryWire=byClass(compareHost,"wire-battery")[0];
-  assert(batteryWire.className.includes("is-reverse")===false,
-    "Selected Deye №2 reports charge, not discharge");
-  assert.equal(byClass(batteryWire,"energy-board-flow-particle").length,0,
-    "Opposite battery directions cannot be animated as one confirmed common flow");
-  const oneBatteryWire=byClass(selectedOneHost,"wire-battery")[0];
-  assert.equal(byClass(oneBatteryWire,"energy-board-flow-particle").length,3,
-    "A single Deye archive snapshot may illustrate its reported flow direction");
-  batteryWire.listeners.click();
-  assert.equal(batteryWire.attributes["aria-pressed"],"true",
-    "Flow track is clickable and selects the battery");
-  assert(byClass(compareHost,"energy-board-inspector-title")[0].textContent.includes("Акумулятор"));
-  console.log("CLARITY_ACCESSIBLE_STREAM_INTERACTION_AND_NO_FAKE_FLOW=PASS");
-  const detailClose=byClass(compareHost,"energy-board-inspector-close")[0];
-  assert(detailClose && detailClose.listeners.click);
-  detailClose.listeners.click();
-  assert.equal(hiddenDetails.hidden,true,"Close button hides explanatory details");
-  assert.equal(byClass(compareHost,"wire-battery")[0].attributes["aria-pressed"],"false");
-  const wholeText=descendants(compareHost).map(node=>String(node.textContent||"")).join(" ");
-  assert(!wholeText.includes("13,216")&&!wholeText.includes("2,685"),
-    "Do not fabricate shared-node totals from separate inverter reports");
-  assert(energyBoardCss.includes(".energy-board-flow-track"));
-  assert(energyBoardCss.includes("@keyframes rakurs-stream"));
-  assert(energyBoardCss.includes("@keyframes rakurs-stream-reverse"));
-  assert(!energyBoardCss.includes(".energy-board-wire-lane"));
-  assert(energyBoardCss.includes("@media(max-width:600px)"));
-  assert(energyBoardCss.includes("prefers-reduced-motion"));
-  assert(energyBoardCss.includes("energy-board-flow-head"),"Visible direction tips");
-  console.log("CLARITY_STREAM_RESPONSIVE_AND_REDUCED_MOTION=PASS");
-  const mobileLayout=energyBoardCss.slice(energyBoardCss.indexOf("/* MOBILE V5:"));
-  assert(mobileLayout.includes("grid-template-rows:48px!important"),
-    "PV connectors must have a single 48px row, not inherited 2-row 100% tracks");
-  assert(mobileLayout.includes("height:48px!important"),
-    "Mobile PV wire container must have an explicit compact height");
-  assert(mobileLayout.includes("min-height:0!important;height:auto!important"),
-    "Mobile map must release inherited grid min-height");
-  assert(mobileLayout.includes(".energy-board-output-row"),
-    "Mobile output node and wire must share one dedicated grid row");
-  assert(mobileLayout.includes("grid-template-columns:clamp(53px,19vw,68px)"),
-    "Mobile output arrows must not consume half the viewport");
-  assert(mobileLayout.includes("@keyframes rakurs-stream-down"),
-    "PV particles must travel vertically toward the inverter hub");
-  assert(mobileLayout.includes(".energy-board-outputs::before") &&
-    mobileLayout.includes(".energy-board-outputs::after"),
-    "Shared bus must visually connect its three independent branches");
-  assert(mobileLayout.includes("@media(prefers-reduced-motion:reduce)"),
-    "OS reduced-motion preference must suppress decorative particles");
-  const polished=energyBoardCss.slice(energyBoardCss.indexOf("/* PREMIUM FLOW V3"));
-  assert(polished.startsWith("/* PREMIUM FLOW V3"));
-  assert(polished.includes(".energy-board-output-row::before") &&
-    polished.includes("content:none!important;display:none!important"),
-    "Remove the orphan colored stubs shown left of mobile output arrows");
-  assert(polished.includes("--rail-left:12px;") &&
-    polished.includes("--row-left:25px;") &&
-    polished.includes("left:calc(var(--rail-left) - var(--row-left))!important;"),
-    "Full output track must start exactly at the physical bus rail");
-  assert(polished.includes("gap:0!important;") &&
-    polished.includes("right:0!important;top:50%!important;"),
-    "A continuous connector must end flush with its physical output card");
-  assert(polished.includes(".energy-board-wire.no-flow .energy-board-flow-track") &&
-    polished.includes("background:var(--ux-line)!important;") &&
-    polished.includes("height:2px!important;box-shadow:none!important;"),
-    "Zero grid power must be a calm SOLID connection, not broken gray dashes");
-  assert(polished.includes(".energy-board-output-row .energy-board-direction") &&
-    polished.includes("display:none!important"),
-    "Old text dash glyphs must not appear beside flow tracks");
-  assert(polished.includes(".energy-board-flow-particle:nth-child(3)") &&
-    polished.includes("display:none!important"),
-    "Reduce excessive bright circle particles to a single clean bead");
-  assert(polished.includes("prefers-reduced-motion:reduce") &&
-    polished.includes(".energy-board-source:focus-visible"),
-    "Keyboard focus and reduced motion must remain supported");
-  console.log("CLARITY_PREMIUM_FULL_LENGTH_MOBILE_TRACES_NO_STUBS=PASS");
-  console.log("CLARITY_MOBILE_360PX_NO_GAPS_AND_CONNECTED_FLOWS=PASS");
-  console.log("CLARITY_ONE_COMMON_LOAD_GRID_BATTERY_TWO_SEPARATE_PV=PASS");
-  console.log("CLARITY_SHARED_TELEMETRY_DIAGNOSTICS_NO_AGGREGATION=PASS");
   for(const scenario of ["fail","partial"]) {
     const app=prepare(scenario);
     await settle();
@@ -581,51 +345,6 @@ async function run() {
   assert.equal(app.storage.get("rakurs_theme"),"light");
   console.log("CLARITY_THEME_SWITCH_BOTH_WAYS=PASS");
   assert.equal(byClass(app.main,"kpi").length,4);
-  assert.equal(byClass(app.main,"energy-board").length,1);
-  assert.equal(app.main.childNodes[0].className,"energy-board-host");
-  assert.equal(byClass(app.main,"energy-board-source").length,2);
-  assert.equal(byClass(app.main,"energy-board-node").length,3);
-  assert.equal(byClass(app.main,"energy-board-mode").length,3);
-  assert.equal(byClass(app.main,"energy-board-flag")[0].textContent,"◷ Архів");
-  assert.equal(byClass(app.main,"energy-board-inspector")[0].hidden,true);
-  assert.equal(byClass(app.main,"energy-board-legend").length,0);
-  assert.equal(byClass(app.main,"energy-board-context").length,0);
-  assert.equal(byClass(app.main,"energy-board-heading").length,0);
-  assert.equal(byClass(app.main,"energy-board-disclaimer").length,0);
-  assert.equal(byClass(app.main,"energy-board")[0].className.includes("is-live"),false);
-  console.log("CLARITY_ENERGY_FLOW_ON_TOP_ARCHIVE_NOT_LIVE=PASS");
-  const energyMotion=byClass(app.main,"energy-board-motion")[0];
-  const energySpeed=byClass(app.main,"energy-board-speed")[0];
-  assert(energyMotion&&energySpeed);
-  assert.equal(byClass(app.main,"energy-board-wire").length,5);
-  assert.equal(byClass(app.main,"energy-board-flow-track").length,5);
-  assert.equal(byClass(app.main,"energy-board-flow-particle").length,12,
-    "Two active PV, house and battery have illustrative particles; grid zero has none");
-  assert(byClass(app.main,"energy-board")[0].className.includes("is-animated"));
-  assert(byClass(app.main,"energy-board-flags")[0].attributes["aria-label"].includes("Архівні"),
-    "Animated archive must retain clear data provenance in its status label");
-  energyMotion.listeners.click();
-  assert.equal(energyMotion.attributes["aria-pressed"],"false");
-  assert(byClass(app.main,"energy-board")[0].className.includes("is-paused"));
-  assert(!byClass(app.main,"energy-board")[0].className.includes("is-animated"));
-  energySpeed.listeners.click();
-  assert(byClass(app.main,"energy-board")[0].className.includes("speed-fast"));
-  energySpeed.listeners.click();
-  assert(byClass(app.main,"energy-board")[0].className.includes("speed-slow"));
-  energySpeed.listeners.click();
-  assert(byClass(app.main,"energy-board")[0].className.includes("speed-normal"));
-  energyMotion.listeners.click();
-  assert.equal(energyMotion.attributes["aria-pressed"],"true");
-  assert(byClass(app.main,"energy-board")[0].className.includes("is-animated"));
-  console.log("CLARITY_ARCHIVE_FLOW_ANIMATION_PAUSE_AND_SPEED=PASS");
-  assert.equal(byClass(app.main,"energy-board-shared-tag").length,0);
-  for(const label of ["Будинок","Акумулятор","Мережа"]){
-    assert(byClass(app.main,"energy-board-node-name").some(item=>item.textContent===label));
-  }
-  assert.equal(byClass(app.main,"energy-board-context").length,0);
-  assert.equal(byClass(app.main,"energy-board-node-note").length,0);
-  assert.equal(byClass(app.main,"energy-board-wire-title").length,0);
-  console.log("CLARITY_CLEAN_ENERGY_LABELS=PASS");
   assert.equal(byClass(app.main,"insight-item").length,3);
   assert.equal(byClass(app.main,"quick-link").length,3);
   console.log("CLARITY_NEW_HOME_HIERARCHY=PASS");
@@ -672,10 +391,7 @@ async function run() {
   assert.equal(reloadButton.disabled,false);
   assert.equal(reloadButton.textContent,"↻ Оновити");
   console.log("CLARITY_READONLY_MANUAL_REFRESH=PASS");
-  assert.equal(byClass(app.main,"energy-board-map").length,1);
   assert(descendants(app.main).some(x=>String(x.textContent||"").includes("На дату останнього запису")));
-  assert(byClass(app.main,"wire-grid")[0].attributes["aria-label"].includes("Без обміну"),
-    "Zero exchange remains accessible without an explanatory label on the dashboard");
   assert(!descendants(app.main).some(x=>String(x.textContent||"").includes("За сьогодні")));
   console.log("CLARITY_ARCHIVED_DAY_AND_ZERO_FLOW=PASS");
   assert.equal(byClass(app.main,"parallel-home-device").length,2);
@@ -719,28 +435,6 @@ async function run() {
     String(x.textContent||"").includes("Ключові показники · Deye №1")));
   console.log("CLARITY_GLOBAL_DEYE_PICKER=PASS");
   console.log("CLARITY_UNIFIED_MYSQL_OVERVIEW=PASS");
-  const nodes=byClass(app.main,"energy-board-node");
-  const gridNode=nodes.find(x=>x.className.includes("energy-board-grid"));
-  assert(gridNode);
-  gridNode.listeners.click();
-  assert.equal(gridNode.attributes["aria-pressed"],"true");
-  assert(byClass(app.main,"energy-board-inspector")[0].childNodes.some(x=>
-    String(x.textContent||"").includes("Мережа")));
-  assert.equal(byClass(app.main,"energy-board-wire").filter(x=>x.className.includes("is-live")).length,0);
-  assert(byClass(app.main,"energy-board-wire").some(x=>
-    x.className.includes("wire-grid")&&x.className.includes("no-flow")),
-    "Zero grid import must not display an active flow");
-  const flowTabs=byClass(app.main,"energy-board-mode");
-  flowTabs.find(x=>x.textContent==="Deye №2").listeners.click();
-  await settle();
-  assert.equal(app.elements["device-select"].value,"sim_deye20k_parallel_2");
-  assert.equal(byClass(app.main,"energy-board-mode").find(x=>x.textContent==="Deye №2")
-    .attributes["aria-pressed"],"true");
-  byClass(app.main,"energy-board-mode").find(x=>x.textContent==="Уся система").listeners.click();
-  await settle();
-  assert.equal(byClass(app.main,"energy-board-mode").find(x=>
-    x.textContent==="Уся система").attributes["aria-pressed"],"true");
-  console.log("CLARITY_ENERGY_FLOW_NODE_INSPECTION_AND_MODES=PASS");
 
   app.loc.hash="#/trends";
   await app.events.hashchange();
@@ -955,5 +649,23 @@ async function run() {
   await empty.events.hashchange();
   assert.equal(byClass(empty.main,"parallel-device").length,0);
   console.log("PARALLEL_EMPTY_MYSQL_NO_FAKE_DEVICES=PASS");
+
+  const v7=prepare("seeded",{v7:true});
+  await settle();
+  assert(v7.v7Calls.length>=1,"Overview must hand the board to RakursV7");
+  assert.equal(byClass(v7.main,"v7-host").length,1);
+  assert.equal(byClass(v7.main,"overview-unavailable-host").length,0,
+    "Legacy fallback host must not appear when RakursV7 renders");
+  assert.equal(v7.main.childNodes[0].className,"v7-host");
+  assert.equal(v7.v7Calls[0].host,v7.main.childNodes[0]);
+  const v7Options=v7.v7Calls[v7.v7Calls.length-1].opts;
+  assert(Array.isArray(v7Options.devices));
+  for(const loader of ["historyLoader","frameLoader","commonHistoryLoader","historyRangeLoader","pairedHistoryLoader"]){
+    assert.equal(typeof v7Options[loader],"function","RakursV7 option "+loader+" must be a function");
+  }
+  assert.equal(typeof v7Options.onArchiveDay,"function");
+  assert.equal(v7Options.loading,false,"Final RakursV7 render must not be a loading frame");
+  assert(!("onMode" in v7Options) && !("mode" in v7Options),"Energy-board mode options must not be passed to RakursV7");
+  console.log("CLARITY_OVERVIEW_USES_RAKURS_V7_HOST_AND_OPTIONS=PASS");
 }
 run().catch(e=>{console.error(e.stack);process.exitCode=1;});

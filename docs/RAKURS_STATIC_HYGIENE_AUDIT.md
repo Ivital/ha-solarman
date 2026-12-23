@@ -32,15 +32,15 @@ lines in `deye-readonly.yml`.
 the next release deletes these files from the host as well; without that they
 would stay on the server because the release copies the live tree.
 
-These two are still not referenced by templates but remain tracked, because
-`deploy_parallel_ui.sh` (RETIRED list, `node --check`) and
-`tests/test_rakurs_clarity_ui.js` / `tests/test_rakurs_mobile_nav.js` still
-read them:
-
-- `rakurs-energy-board-20261126.js`
-- `rakurs-energy-board-20261126.css`
-
-Removing them requires editing those consumers in the same release.
+The legacy energy-board renderer is gone as well:
+`rakurs-energy-board-20261126.js` and `.css` are deleted, the unreachable
+`RakursEnergyBoard` fallback is removed from the three identical app bundles
+(`RakursV7.enabled()` always returns true), and both files are in the
+`RETIRED` list so the next release deletes them from the host.
+`tests/test_rakurs_clarity_ui.js` now checks the overview through a
+`RakursV7` stub (host element and the options the app passes) instead of the
+board DOM. `rakurs-parallel-routes.js` lost one unused `state.energyBoardMode`
+assignment, so its pinned `?v=git-...` cache key in the bundles was updated.
 
 ## Security status
 
