@@ -1632,6 +1632,8 @@ def run():
                     balance.scroll_into_view_if_needed()
                     balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
                     assert "91,67%" in balance.inner_text()
+                    gen_page.wait_for_function("document.querySelectorAll('.overview-site-balance .overview-methods-row .overview-methods-tile').length===3",timeout=20000)
+                    assert balance.locator(".overview-methods-tile[data-method=power] strong").inner_text().endswith("%")
                     boundary=balance.get_by_text("Межа готового архіву:",exact=False)
                     assert "447387" not in boundary.inner_text()
                     assert "447387" in boundary.get_attribute("title")
@@ -1847,7 +1849,6 @@ def run():
                     assert "Дані оновлено" in page.locator(".rv7-freshness").inner_text()
                     assert page.locator(".rv7-chart-gear").count()==1
                     page.wait_for_function("document.querySelector('[data-gap-count]')!==null")
-                    assert page.locator(".overview-methods-row .overview-methods-tile").count()==3
                     assert page.locator(".rv7-autonomy-heading strong").inner_text()=="Оцінка автономності АКБ"
                     assert page.locator(".overview-weather-day[data-day-role=tomorrow]").count()==1
                     assert page.locator(".overview-forecast-peak").count()==2
