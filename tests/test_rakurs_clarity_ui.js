@@ -344,37 +344,12 @@ async function run() {
   assert.equal(app.body.attributes["data-theme"],"light");
   assert.equal(app.storage.get("rakurs_theme"),"light");
   console.log("CLARITY_THEME_SWITCH_BOTH_WAYS=PASS");
-  assert.equal(byClass(app.main,"kpi").length,4);
-  assert.equal(byClass(app.main,"insight-item").length,3);
-  assert.equal(byClass(app.main,"quick-link").length,3);
-  console.log("CLARITY_NEW_HOME_HIERARCHY=PASS");
-  assert.equal(byClass(app.main,"dashboard-preferences").length,1);
-  const customButton=byClass(app.main,"dashboard-config-button")[0];
-  assert.equal(customButton.attributes["aria-expanded"],"false");
-  customButton.listeners.click();
-  assert.equal(customButton.attributes["aria-expanded"],"true");
-  assert.equal(byClass(app.main,"dashboard-options")[0].hidden,false);
-  const allMetrics=byClass(app.main,"dashboard-preset").find(x=>x.textContent==="Усі 8");
-  allMetrics.listeners.click();
-  assert.equal(byClass(app.main,"kpi").length,8);
-  assert.equal(app.storage.get("rakurs.dashboard.metrics.v1").split(",").length,8);
-  const dashboardCheckboxes=byClass(app.main,"dashboard-check");
-  assert.equal(dashboardCheckboxes.length,8);
-  dashboardCheckboxes[7].checked=false;
-  dashboardCheckboxes[7].listeners.change();
-  assert.equal(byClass(app.main,"kpi").length,7);
-  assert(!app.storage.get("rakurs.dashboard.metrics.v1").includes("load_energy_today"));
-  const moveDown=byClass(app.main,"dashboard-option-row")[0];
-  const reorder=byClass(moveDown,"dashboard-order-button")[1];
-  reorder.listeners.click();
-  assert.equal(app.storage.get("rakurs.dashboard.metrics.v1").split(",")[0],"load_power");
-  const defaults=byClass(app.main,"dashboard-preset").find(x=>x.textContent==="Основні 4");
-  defaults.listeners.click();
-  assert.equal(byClass(app.main,"kpi").length,4);
-  assert.equal(app.storage.get("rakurs.dashboard.metrics.v1"),"pv_power,load_power,battery_soc,grid_power");
-  customButton.listeners.click();
-  assert.equal(byClass(app.main,"dashboard-options")[0].hidden,true);
-  console.log("CLARITY_KPI_PREFERENCES_PERSIST_AND_REORDER=PASS");
+  assert.equal(byClass(app.main,"overview-unavailable-host").length,1,
+    "Without RakursV7 the overview shows only the unavailable state");
+  for(const gone of ["kpi","insight-item","quick-link","dashboard-preferences","dashboard-config-button"]){
+    assert.equal(byClass(app.main,gone).length,0,"Legacy overview element must be gone: "+gone);
+  }
+  console.log("CLARITY_OVERVIEW_WITHOUT_V7_IS_EMPTY_STATE=PASS");
   assert.equal(byClass(app.nav,"nav-search").length,0);
   assert.equal(byClass(app.nav,"nav-search-toggle").length,0);
   assert.equal(byClass(app.nav,"nav-empty").length,0);
@@ -391,50 +366,24 @@ async function run() {
   assert.equal(reloadButton.disabled,false);
   assert.equal(reloadButton.textContent,"↻ Оновити");
   console.log("CLARITY_READONLY_MANUAL_REFRESH=PASS");
-  assert(descendants(app.main).some(x=>String(x.textContent||"").includes("На дату останнього запису")));
-  assert(!descendants(app.main).some(x=>String(x.textContent||"").includes("За сьогодні")));
-  console.log("CLARITY_ARCHIVED_DAY_AND_ZERO_FLOW=PASS");
-  assert.equal(byClass(app.main,"parallel-home-device").length,2);
-  assert.equal(byClass(app.main,"trend-card").length,4);
   assert.equal(byClass(app.nav,"nav-group-label").length,3);
   assert.equal(app.elements["mode-indicator"].textContent,"Архів MySQL");
   assert.equal(app.elements["mode-indicator"].className,"mode-indicator mode-archive");
-  const compactRequests=app.fetchCalls.slice(prevRequests).filter(x=>x.includes("/history/range?")).map(x=>new URLSearchParams(x.split("?")[1]));
-  const compactCommon=compactRequests.filter(q=>q.get("net")==="1"&&q.get("method")==="aligned-v1");
-  assert.equal(compactCommon.length,1,"Compact overview reads exactly one shared daily report");
-  assert.equal(Date.parse(compactCommon[0].get("end"))-Date.parse(compactCommon[0].get("start")),86400000);
-  assert.equal(compactCommon[0].get("grid"),"utc5");
-  assert(!compactCommon[0].has("device"));
-  assert(!app.fetchCalls.slice(prevRequests).some(x=>x.includes("/api/v1/history?key=")),"No independent compact history");
-  assert.equal(byClass(app.main,"trend-grid")[0].hidden,false,"Shared history must render");
-  assert.equal(byClass(app.main,"trend-latest").length,4,"All compact series contain data");
-  const selectors = byClass(app.main, "parallel-open-link")
-    .filter(item => item.tagName === "button");
-  assert.equal(selectors.length, 2);
-  assert.equal(selectors[0].attributes["aria-pressed"], "true");
-  selectors[1].listeners.click();
-  await settle();
-  assert(app.fetchCalls.some(x =>
-    x.includes("/latest?keys=") &&
-    x.includes("&device=sim_deye20k_parallel_2")));
-  assert(descendants(app.main).some(x =>
-    String(x.textContent || "").includes("Ключові показники · Deye №2")));
-  console.log("CLARITY_SWITCH_DEYE_1_2=PASS");
+  console.log("CLARITY_ARCHIVE_MODE_INDICATOR=PASS");
   const globalPicker=app.elements["device-select"];
   assert.equal(globalPicker.childNodes.length,2);
   assert.equal(globalPicker.childNodes[0].textContent,"Deye №1");
   assert.equal(globalPicker.childNodes[1].textContent,"Deye №2",
     "The missing server slot_no must not make both labels Deye №1");
-  assert.equal(globalPicker.value,"sim_deye20k_parallel_2",
-    "Global selector follows Deye 2 selected on the home card");
-  // Home-card selector chooses Deye 2, while global control can switch back.
+  globalPicker.value="sim_deye20k_parallel_2";
+  await globalPicker.listeners.change();
+  await settle();
+  assert.equal(app.storage.get("rakurs.selectedDeye"),"sim_deye20k_parallel_2");
   globalPicker.value="sim_deye20k_parallel_1";
   await globalPicker.listeners.change();
   await settle();
-  assert(descendants(app.main).some(x =>
-    String(x.textContent||"").includes("Ключові показники · Deye №1")));
+  assert.equal(app.storage.get("rakurs.selectedDeye"),"sim_deye20k_parallel_1");
   console.log("CLARITY_GLOBAL_DEYE_PICKER=PASS");
-  console.log("CLARITY_UNIFIED_MYSQL_OVERVIEW=PASS");
 
   app.loc.hash="#/trends";
   await app.events.hashchange();
@@ -595,32 +544,7 @@ async function run() {
   const partial=prepare("partial-seeded");
   await settle();
   assert(partial.main.childNodes.some(x=>x.ssr&&x.textContent===partial.ssr.textContent));
-  assert.equal(byClass(partial.main,"parallel-home-device").length,2);
   console.log("PARALLEL_SURVIVES_INCOMPLETE_LEGACY_API=PASS");
-
-  const emptyTrends=prepare("no-recent-history");
-  await settle();
-  const summary=byClass(emptyTrends.main,"trend-empty-summary")[0];
-  assert(summary && !summary.hidden);
-  assert.equal(byClass(emptyTrends.main,"trend-grid")[0].hidden,true);
-  const next=byClass(summary,"trend-empty-button")[0];
-  assert(next && next.textContent==="Показати 3 доби");
-  const emptyFrom=emptyTrends.fetchCalls.length;
-  next.listeners.click();
-  await settle();
-  const extended=emptyTrends.fetchCalls.slice(emptyFrom).filter(x=>x.includes("/history/range?")).map(x=>new URLSearchParams(x.split("?")[1]));
-  assert.equal(extended.length,3,"Three daily chunks for 72-hour compact history");
-  for(const [i,q] of extended.entries()){
-    assert.equal(q.get("method"),"aligned-v1");
-    assert.equal(q.get("net"),"1");
-    assert(!q.has("device"));
-    const from=Date.parse(extended[0].get("start"));
-    const expectedEnd=i===2?from+3*86400000:Math.ceil(from/300000)*300000+(i+1)*86400000;
-    assert.equal(Date.parse(q.get("end")),expectedEnd);
-    if(i)assert.equal(q.get("start"),extended[i-1].get("end"));
-  }
-  assert(!emptyTrends.fetchCalls.slice(emptyFrom).some(x=>x.includes("/api/v1/history?key=")));
-  console.log("CLARITY_EMPTY_TRENDS_COMPACT_AND_72H=PASS");
 
   const onePoint=prepare("single");
   await settle();

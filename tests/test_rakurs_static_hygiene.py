@@ -52,6 +52,18 @@ class RakursStaticHygieneTest(unittest.TestCase):
                 self.assertNotIn("energyBoardMode", text)
                 self.assertNotIn("energy-board", text)
 
+    def test_live_bundles_have_no_legacy_overview_helpers(self):
+        names = (
+            "overviewInsights", "overviewQuickLinks", "overviewHero",
+            "dashboardConfigurator", "dashboardMetrics", "dashboardSavedKeys",
+            "detailMetric", "metricCard", "flowNode", "energyFlow",
+        )
+        for bundle in ("app-parallel-twin-20261125.js", "app.js", "app-stable-20261124.js"):
+            text = (STATIC / bundle).read_text(encoding="utf-8")
+            for name in names:
+                with self.subTest(bundle=bundle, name=name):
+                    self.assertNotIn(name, text)
+
     def test_retired_assets_are_not_referenced_by_active_templates(self):
         templates = "\n".join(p.read_text() for p in (APP / "templates").glob("*.html"))
         for name in (

@@ -37,6 +37,12 @@ The legacy energy-board renderer is gone as well:
 `RakursEnergyBoard` fallback is removed from the three identical app bundles
 (`RakursV7.enabled()` always returns true), and both files are in the
 `RETIRED` list so the next release deletes them from the host.
+
+The non-V7 tail of `renderOverview` (KPI deck, insights, quick links, KPI
+configurator, twin summary and archived-day blocks) and the helpers only it used
+are removed from the bundles. It was reachable only when `rakurs-v7.js` failed to
+load; that case now shows the "scheme unavailable" empty state. The `compact`
+mode of `renderTrendDeck` has no caller left and is the next candidate.
 `tests/test_rakurs_clarity_ui.js` now checks the overview through a
 `RakursV7` stub (host element and the options the app passes) instead of the
 board DOM. `rakurs-parallel-routes.js` lost one unused `state.energyBoardMode`
