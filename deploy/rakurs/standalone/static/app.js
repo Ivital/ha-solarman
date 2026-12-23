@@ -878,22 +878,6 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   }
   await refresh();
 }
-// Residual of the same energy picture by three independent methods, shown in one row.
-const overviewMethods={instant:null,power:null,counters:null};
-function paintOverviewMethods(){
-  const host=document.querySelector(".overview-site-balance");if(!host)return;
-  let row=host.querySelector(".overview-methods-row");
-  if(!overviewMethods.instant&&!overviewMethods.power&&!overviewMethods.counters){row?.remove();return;}
-  if(!row){row=element("section","overview-methods-row");row.setAttribute("aria-label","Нев’язка за методами");const head=host.querySelector("h3");if(head)head.after(row);else host.prepend(row);}
-  const M=window.RakursV7Model,sign=v=>(v>0?"+":"")+M.uiNumber(v,2)+" %";
-  row.replaceChildren(element("strong","overview-methods-title","Нев’язка за методами"));
-  for(const [key,name,hint] of [["instant","Миттєвий","поточний кадр, потужності"],["power","За потужністю","за вибраний період, з генератором"],["counters","За лічильниками","накопичувальні лічильники, без генератора"]]){
-    const v=overviewMethods[key],tile=element("div","overview-methods-tile");tile.dataset.method=key;
-    add(tile,element("small","",name),element("strong","",Number.isFinite(v)?sign(v):"—"),element("span","overview-methods-hint",hint));row.appendChild(tile);
-  }
-  row.appendChild(element("p","overview-profile-description","Три способи порахувати той самий баланс. Близькі значення означають стійке розходження вимірів; це не виміряні втрати."));
-}
-window.addEventListener("rakurs:balance-method",event=>{const d=event.detail||{};if(d.key in overviewMethods){overviewMethods[d.key]=Number.isFinite(d.pct)?d.pct:null;paintOverviewMethods();}});
 function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const A=productCharts();if(!A)return;
   const head=element("div","product-analytics-head"),tools=element("div","product-analytics-controls");
@@ -1078,7 +1062,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       overviewBalance.appendChild(coverBox);
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
       if(day?.data_end_utc){const boundary=element("p","subtle","Межа готового архіву: "+M.uiTime(day.data_end_utc));boundary.title="Точний час: "+time(day.data_end_utc);overviewBalance.appendChild(boundary);}
-      if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));window.dispatchEvent(new CustomEvent("rakurs:balance-method",{detail:{key:"power",pct:null}}));paintOverviewMethods();return;}
+      if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));window.dispatchEvent(new CustomEvent("rakurs:balance-method",{detail:{key:"power",pct:null}}));window.dispatchEvent(new CustomEvent("rakurs:balance-day",{detail:null}));return;}
       const groups=element("div","overview-balance-groups");
       for(const [title,keys,total] of [["Надходження",M.SITE_ENERGY_KEYS.slice(0,4),s.incoming_kwh],["Використання",M.SITE_ENERGY_KEYS.slice(4),s.outgoing_kwh]]){
         const group=element("section","overview-balance-group");add(group,element("h4","",title),energyMetric(fmt(total),"overview-v2-total"));
@@ -1108,14 +1092,19 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       add(relative,element("span","","Відносна нев’язка"),element("strong","",s.residual_kwh!=null&&Number(s.incoming_kwh)>0?sign+pretty(100*Number(s.residual_kwh)/Number(s.incoming_kwh),2)+"%":"—"));
       const relativeValue=s.residual_kwh!=null&&Number(s.incoming_kwh)>0?100*Number(s.residual_kwh)/Number(s.incoming_kwh):null;
       window.dispatchEvent(new CustomEvent("rakurs:balance-method",{detail:{key:"power",pct:relativeValue}}));
+      window.dispatchEvent(new CustomEvent("rakurs:balance-day",{detail:{
+        caption:(mode==="day"?"Доба ":mode==="month"?"Місяць ":"Рік ")+value.split("-").reverse().join(".")+" · покриття "+pct,
+        incoming:s.incoming_kwh,outgoing:s.outgoing_kwh,residual:s.residual_kwh,pct:relativeValue,
+        supply:M.SITE_ENERGY_KEYS.slice(0,4).map(([ch,k,label])=>[ch,label,s.totals?.[ch]?.[k]??null]),
+        usage:M.SITE_ENERGY_KEYS.slice(4).map(([ch,k,label])=>[ch,label,s.totals?.[ch]?.[k]??null])}}));
       if(Number.isFinite(relativeValue))residual.dataset.residualDirection=relativeValue>0?"incoming":relativeValue<0?"outgoing":"equal";
       add(residual,absolute,relative);
       residual.appendChild(element("p","overview-residual-explanation","Надходження мінус використання; відсоток від надходження. Це розбіжність розрахунку, не виміряні втрати."));
       overviewBalance.appendChild(residual);
       const method=element("details","overview-energy-method-note");
       add(method,element("summary","","Методика розрахунку"),element("p","subtle","Енергобаланс за потужністю: інтегрування потужності зі спільним покриттям, включно з генератором. Допустима лінійна інтерполяція між вимірами до 120 с. 100% розрахункового покриття не означає безперервності первинного архіву. Мережа — сума нативних гілок. Майбутній час не входить до знаменника; нові виміри після межі готового архіву не враховані. Не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."));
-      overviewBalance.appendChild(method);paintOverviewMethods();
-    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected)overviewBalance.replaceChildren(element("h3","","Енергобаланс"),createEmpty("Енергобаланс недоступний","Немає даних за вибраний період."));}
+      overviewBalance.appendChild(method);
+    }catch(_error){if(current(cycle)&&token===revision&&host.isConnected){window.dispatchEvent(new CustomEvent("rakurs:balance-day",{detail:null}));overviewBalance.replaceChildren(element("h3","","Енергобаланс"),createEmpty("Енергобаланс недоступний","Немає даних за вибраний період."));}}
   }
   async function refresh(){
     if(!current(cycle)||!host.isConnected)return;
@@ -1348,6 +1337,14 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     if(isOverview)body.appendChild(qualityDetails);
   }
   for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(control!==compare){operatorInterval=null;if(isOverview)window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),null);}stopLazy();refresh();});
+  if(isOverview){
+    // The balance card asks for the selected-period data before the lazy section scrolls into view.
+    const loadRequest=()=>{
+      if(!host.isConnected||!current(cycle)){window.removeEventListener("rakurs:energy-load-request",loadRequest);return;}
+      if(!started){stopLazy();refresh();}
+    };
+    window.addEventListener("rakurs:energy-load-request",loadRequest);
+  }
   if(lazy&&typeof IntersectionObserver==="function"){
     body.appendChild(element("p","subtle","Профіль енергії завантажується при перегляді."));
     energyProfileObserver?.disconnect();
