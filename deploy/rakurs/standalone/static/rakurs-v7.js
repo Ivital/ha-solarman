@@ -54,12 +54,13 @@
   scope.flowFrame=0;
   scope.disposeMotion?.();
   if(scope.onDispose)scope.onDispose();
+  if(scope.balanceDispose)scope.balanceDispose();
   if(scope.dialogClose)scope.dialogClose();
   if(handlers.get(scope.host)===scope)handlers.delete(scope.host);
   activeScopes.delete(scope);
   // Sever route-owned callbacks after cleanup, including the closure graph
   // reached by a native observer or an archive request finishing later.
-  scope.disposeMotion=null;scope.onDispose=null;scope.dialogClose=null;
+  scope.disposeMotion=null;scope.onDispose=null;scope.balanceDispose=null;scope.dialogClose=null;
   scope.pausePlayback=null;scope.canAutoRefresh=null;scope.engineeringNode=null;scope.selectProfile=null;scope.highlightInterval=null;scope.energyInterval=null;
   scope.updateLive=null;scope.refreshHistory=null;scope.config=null;scope.host=null;
  }
@@ -1504,7 +1505,7 @@
    const wrapped=h("div","rv7-schema-wrap");
    let displayed=snap;
    const solarTotal=h("span","rv7-solar-total");
-   const autonomy=h("section","rv7-autonomy");autonomy.setAttribute("aria-label","Оцінка автономності АКБ");
+   const autonomy=h("section","rv7-card rv7-autonomy");autonomy.setAttribute("aria-label","Оцінка автономності АКБ");
    const frameQuality=h("section","rv7-frame-balance");frameQuality.setAttribute("aria-label","Узгодженість поточного кадру");
    const kpis=h("div","rv7-monitor-kpis");
    // Preserve geometry and preferences; publish the five KPI, both SVGs,
@@ -1551,7 +1552,8 @@
     frameQuality.dataset.review=String(balance.review===true);
     const indication=M.uiBalanceReview(balance,balanceReviewSettings);
     frameQuality.dataset.severity=indication.severity;
-    root.dispatchEvent(new root.CustomEvent("rakurs:balance-method",{detail:{key:"instant",pct:balance.state==="available"&&Number.isFinite(indication.pct)?indication.pct:null}}));
+    scope.lastInstantPct=balance.state==="available"&&Number.isFinite(indication.pct)?indication.pct:null;
+    root.dispatchEvent(new root.CustomEvent("rakurs:balance-method",{detail:{key:"instant",pct:scope.lastInstantPct}}));
     const summary=h("div","rv7-frame-summary"),label=h("strong","",balance.estimated?"Орієнтовний баланс":"Миттєвий баланс"),note=h("small","rv7-frame-note");
     const reasons={missing:"Недостатньо синхронних показників",unit_mismatch:"Несумісні одиниці",unaligned:"Різний час показників",conflict:"Розбіжність спільних звітів",invalid:"Некоректні значення"};
     const link=h("a","rv7-link","Аналітика інверторів");link.href="#/parallel";
@@ -1665,13 +1667,76 @@
    foot.appendChild(sourceLabel);diagramCard.title=sourceLabel.title;
    // The engineering tab and equipment inspectors already provide details.
    diagramCard.appendChild(foot);
-   diagramCard.appendChild(frameQuality);
    const diagLinks=h("nav","rv7-diagnostic-links");diagLinks.setAttribute("aria-label","Детальна діагностика обладнання");
+   diagLinks.appendChild(h("span","rv7-diagnostic-label","Деталі:"));
    for(const [route,label] of [["grid","Доступність мережі"],["battery","Автономність АКБ"],["load","Пікове навантаження"],["parallel","Стан інверторів"]]){
     const link=h("a","rv7-link",label);link.href="#/"+route;diagLinks.appendChild(link);
    }
-   diagramCard.appendChild(autonomy);diagramCard.appendChild(diagLinks);
-   leftColumn.appendChild(diagramCard);
+   // One balance card: the instant frame and the selected-period energy balance
+   // share a switch, the three residual methods sit in one row, methodology is collapsed.
+   const balanceCard=h("section","rv7-card rv7-balance-card");balanceCard.setAttribute("aria-label","Баланс енергосистеми");
+   const balanceHead=h("div","rv7-balance-head"),balanceSwitch=h("div","rv7-balance-switch");
+   balanceSwitch.setAttribute("role","group");balanceSwitch.setAttribute("aria-label","Період балансу");
+   const nowButton=h("button","rv7-range","Зараз"),dayButton=h("button","rv7-range","За добу");
+   nowButton.type=dayButton.type="button";balanceSwitch.append(nowButton,dayButton);
+   put(balanceHead,h("h2","rv7-card-title","Баланс енергосистеми"),balanceSwitch);
+   const nowPane=h("div","rv7-balance-pane"),dayPane=h("div","rv7-balance-pane rv7-balance-day");
+   nowPane.appendChild(frameQuality);
+   let dayDetail;
+   function paintDay(){
+    dayPane.replaceChildren();
+    if(dayDetail===undefined){dayPane.appendChild(h("p","rv7-frame-explanation rv7-balance-day-note","Дані за вибраний період завантажуються разом із розділом «Енергія за вибраний період»."));return;}
+    if(!dayDetail||!dayDetail.supply){dayPane.appendChild(h("p","rv7-frame-explanation rv7-balance-day-note","Немає придатного спільного покриття за вибраний період. Енергія не дорівнює нулю."));return;}
+    const unit="кВт·год",sign=(v,d)=>(v>0?"+":"")+M.uiNumber(v,d);
+    if(dayDetail.caption)dayPane.appendChild(h("p","rv7-balance-day-caption",dayDetail.caption));
+    const readings=h("div","rv7-frame-values");
+    for(const [name,rows,total] of [["Надходження",dayDetail.supply,dayDetail.incoming],["Використання",dayDetail.usage,dayDetail.outgoing]]){
+     const group=h("div","rv7-frame-value rv7-frame-group");
+     group.appendChild(h("small","rv7-frame-group-name",name));
+     for(const [tone,label,value] of rows){
+      const row=h("div","rv7-frame-part"),dot=h("i","");dot.dataset.balanceTone=tone;
+      put(row,put(h("span","rv7-frame-part-name"),dot,h("span","",label==="Генератор · зворотний потік"?"Ген. · реверс":label)),h("span","",value==null?"—":M.uiMetric(value,unit)));
+      group.appendChild(row);
+     }
+     group.appendChild(put(h("div","rv7-frame-total"),h("small","","Разом"),metric(total==null?"—":M.uiMetric(total,unit))));
+     readings.appendChild(group);
+    }
+    const residualNumber=metric((dayDetail.residual==null?"—":sign(dayDetail.residual,3)+" "+unit),"rv7-residual-numbers");
+    if(Number.isFinite(dayDetail.pct))residualNumber.appendChild(h("span","rv7-residual-percent"," · "+sign(dayDetail.pct,2)+"%"));
+    const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),residualNumber);
+    residual.appendChild(h("p","rv7-frame-explanation","Надходження мінус використання; відсоток від надходження. Це розбіжність розрахунку, а не виміряні втрати."));
+    readings.appendChild(residual);
+    dayPane.appendChild(readings);
+   }
+   function selectBalance(view){
+    nowPane.hidden=view!=="now";dayPane.hidden=view!=="day";
+    nowButton.setAttribute("aria-pressed",String(view==="now"));dayButton.setAttribute("aria-pressed",String(view==="day"));
+    if(view==="day"&&dayDetail===undefined)root.dispatchEvent(new root.CustomEvent("rakurs:energy-load-request"));
+   }
+   nowButton.onclick=()=>selectBalance("now");dayButton.onclick=()=>selectBalance("day");
+   const methods={instant:scope.lastInstantPct??null,power:null,counters:null};
+   const methodsHost=h("div","rv7-balance-methods");
+   function paintMethods(){
+    if(methods.instant==null&&methods.power==null&&methods.counters==null){methodsHost.replaceChildren();return;}
+    const row=h("section","overview-methods-row");row.setAttribute("aria-label","Нев’язка за методами");
+    row.appendChild(h("strong","overview-methods-title","Нев’язка за методами"));
+    for(const [key,name,hint] of [["instant","Миттєвий","поточний кадр, потужності"],["power","За потужністю","за вибраний період, з генератором"],["counters","За лічильниками","накопичувальні лічильники, без генератора"]]){
+     const v=methods[key],tile=h("div","overview-methods-tile");tile.dataset.method=key;
+     put(tile,h("small","",name),h("strong","",Number.isFinite(v)?(v>0?"+":"")+M.uiNumber(v,2)+" %":"—"),h("span","overview-methods-hint",hint));row.appendChild(tile);
+    }
+    row.appendChild(h("p","overview-profile-description","Три способи порахувати той самий баланс. Близькі значення означають стійке розходження вимірів; це не виміряні втрати."));
+    methodsHost.replaceChildren(row);
+   }
+   const onMethod=event=>{const d=event.detail||{};if(d.key in methods){methods[d.key]=Number.isFinite(d.pct)?d.pct:null;paintMethods();}};
+   const onDay=event=>{dayDetail=event.detail===undefined?undefined:event.detail;paintDay();};
+   root.addEventListener("rakurs:balance-method",onMethod);root.addEventListener("rakurs:balance-day",onDay);
+   scope.balanceDispose=()=>{root.removeEventListener("rakurs:balance-method",onMethod);root.removeEventListener("rakurs:balance-day",onDay);};
+   const methodology=h("details","overview-energy-method-note rv7-balance-method");
+   put(methodology,h("summary","","Методика розрахунку"),h("p","subtle","Миттєвий: сума звітів двох Deye в останньому узгодженому кадрі. За потужністю: інтегрування потужності зі спільним покриттям за вибраний період, включно з генератором. За лічильниками: прирости накопичувальних лічильників за повні години, без генератора. У кожному способі нев’язка дорівнює надходженню мінус використання і не є виміряними втратами."));
+   put(balanceCard,balanceHead,nowPane,dayPane,methodsHost,diagLinks,methodology);
+   paintDay();paintMethods();selectBalance("now");
+   const balanceRow=h("div","rv7-balance-row");put(balanceRow,balanceCard,autonomy);
+   leftColumn.appendChild(diagramCard);leftColumn.appendChild(balanceRow);
    shell.appendChild(leftColumn);
    paintHistory(shell,snap,config,scope,(timestamp,series,pending=false,pairContext={})=>{
     // Only explicit operator selection enters historical mode. Bounded earlier

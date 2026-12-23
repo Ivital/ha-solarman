@@ -1943,3 +1943,25 @@ body[data-route=overview] .overview-methods-tile{display:grid;gap:2px;padding:8p
 body[data-route=overview] .overview-methods-tile>strong{font-size:20px;font-variant-numeric:tabular-nums}
 body[data-route=overview] .overview-methods-hint{font-size:11px;color:var(--ux-muted,#617891)}
 @media(max-width:600px){body[data-route=overview] .overview-methods-row{grid-template-columns:1fr}}
+
+/* Overview: one balance card with a Now / Day switch, autonomy next to it */
+.rv7-balance-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:16px;align-items:start;margin-top:16px;min-width:0}
+.rv7-balance-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;padding:14px 18px 8px}
+.rv7-balance-head .rv7-card-title{margin:0;font-size:18px}
+.rv7-balance-switch{display:inline-flex;gap:4px}
+.rv7-balance-pane[hidden]{display:none}
+.rv7-balance-pane .rv7-frame-balance,.rv7-balance-pane .rv7-frame-values{border-top:0}
+.rv7-balance-day-caption{margin:0;padding:4px 18px 0;color:var(--v7-muted);font-size:12px}
+.rv7-balance-day-note{padding:10px 18px}
+.rv7-balance-day .rv7-frame-values{padding:6px 12px 10px}
+.rv7-balance-methods{padding:0 12px}
+.rv7-balance-methods:empty{display:none}
+.rv7-balance-card .rv7-diagnostic-links{border-top:1px solid var(--v7-line)}
+.rv7-diagnostic-label{color:var(--v7-muted);font-size:12px;font-weight:650}
+.rv7-balance-method{margin:0 12px 12px}
+.rv7-balance-row .rv7-autonomy{border-top:0;align-self:stretch;align-content:start}
+@media(max-width:900px){.rv7-balance-row{grid-template-columns:minmax(0,1fr)}}
+.rv7-balance-row .rv7-autonomy{grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 16px}
+body[data-route=overview] .rv7-balance-row .rv7-autonomy{grid-template-columns:minmax(0,1fr)}
+body[data-route=overview] .rv7-balance-row .rv7-autonomy-heading{flex-direction:column;align-items:flex-start}
+body[data-route=overview] .rv7-balance-card .rv7-diagnostic-links{padding:8px 18px}

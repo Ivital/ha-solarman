@@ -1,12 +1,8 @@
-base=f1d10e9434f5eee27337d81480a596ba851c7f4f
-app.py
-core_blueprint.py
+base=cb760c6633ae049e39f1c0fd149557d9388052d0
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
-static/rakurs-chart.js
 static/rakurs-overview.bundle.css
-static/rakurs-v7-model.js
 static/rakurs-v7.css
 static/rakurs-v7.js
 templates/index.html

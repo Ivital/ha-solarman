@@ -1632,8 +1632,21 @@ def run():
                     balance.scroll_into_view_if_needed()
                     balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
                     assert "91,67%" in balance.inner_text()
-                    gen_page.wait_for_function("document.querySelectorAll('.overview-site-balance .overview-methods-row .overview-methods-tile').length===3",timeout=20000)
-                    assert balance.locator(".overview-methods-tile[data-method=power] strong").inner_text().endswith("%")
+                    gen_page.wait_for_function("document.querySelectorAll('.rv7-balance-card .overview-methods-row .overview-methods-tile').length===3",timeout=20000)
+                    card=gen_page.locator(".rv7-balance-card")
+                    assert card.locator(".overview-methods-tile[data-method=power] strong").inner_text().endswith("%")
+                    assert card.locator(".rv7-card-title").inner_text()=="Баланс енергосистеми"
+                    assert card.get_by_role("button",name="Зараз").get_attribute("aria-pressed")=="true"
+                    assert card.locator(".rv7-balance-day").is_hidden() and card.locator(".rv7-frame-balance").is_visible()
+                    card.get_by_role("button",name="За добу").click()
+                    card.locator(".rv7-balance-day .rv7-frame-group").first.wait_for(timeout=20000)
+                    assert card.locator(".rv7-balance-day .rv7-frame-group").count()==2
+                    assert card.locator(".rv7-frame-balance").is_hidden()
+                    assert "Нев’язка" in card.locator(".rv7-balance-day").inner_text()
+                    card.get_by_role("button",name="Зараз").click()
+                    assert card.locator(".rv7-frame-balance").is_visible()
+                    assert card.locator(".rv7-balance-method").get_attribute("open") is None
+                    assert gen_page.locator(".rv7-balance-row > .rv7-autonomy").count()==1
                     boundary=balance.get_by_text("Межа готового архіву:",exact=False)
                     assert "447387" not in boundary.inner_text()
                     assert "447387" in boundary.get_attribute("title")
