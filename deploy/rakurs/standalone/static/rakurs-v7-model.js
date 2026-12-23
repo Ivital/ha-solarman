@@ -75,7 +75,7 @@
     const out=formatter.format(n);
     return out===formatter.format(-0)?formatter.format(0):out;
   }
-  const SERIES_COLORS=Object.freeze({pv1:"#EAB308",pv2:"#F59E0B",load:"#3B82F6",battery:"#22C55E",grid:"#A855F7",generator:"#EC4899",soc:"#06B6D4"});
+  const SERIES_COLORS=Object.freeze({pv1:"#EAB308",pv2:"#EA580C",load:"#3B82F6",battery:"#22C55E",grid:"#A855F7",generator:"#EC4899",soc:"#06B6D4"});
   const UI_UNITS=Object.freeze({"W":["кВт",3,.001],"Вт":["кВт",3,.001],"kW":["кВт",3,1],"кВт":["кВт",3,1],
     "Wh":["кВт·год",3,.001],"Вт·год":["кВт·год",3,.001],"kWh":["кВт·год",3,1],"кВт·год":["кВт·год",3,1],"кВт⋅год":["кВт·год",3,1],
     "V":["В",1,1],"В":["В",1,1],"A":["А",2,1],"А":["А",2,1],"Hz":["Гц",2,1],"Гц":["Гц",2,1],

@@ -559,6 +559,30 @@ def collector_health():
 
 
 
+def poll_error_share():
+    """Share of failed Modbus requests over the last hour, from raw frame outcomes.
+
+    Reads one index range per device (device_id, captured_at_utc); never scans
+    the whole frames table. Returns None when the evidence cannot be read.
+    """
+    try:
+        devices = [int(r["id"]) for r in rows("SELECT id FROM rakurs_devices ORDER BY id LIMIT 8")]
+        total = failed = 0
+        for device_id in devices:
+            row = one(
+                "SELECT /*+ MAX_EXECUTION_TIME(4000) */ COUNT(*) AS n, "
+                "COALESCE(SUM(status<>'ok'),0) AS bad FROM rakurs_modbus_frames "
+                "WHERE device_id=%s AND captured_at_utc>=UTC_TIMESTAMP(6)-INTERVAL 1 HOUR",
+                (device_id,))
+            total += int((row or {}).get("n") or 0)
+            failed += int((row or {}).get("bad") or 0)
+    except Exception:
+        return None
+    if total <= 0:
+        return None
+    return {"requests": total, "failed": failed, "share_pct": round(100.0 * failed / total, 3)}
+
+
 def telemetry_observation_state(now, raw, decoded):
     """Fresh observations are not a claim about process health or all fields."""
     def age(stamp):

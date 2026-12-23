@@ -1632,6 +1632,8 @@ def run():
                     balance.scroll_into_view_if_needed()
                     balance.get_by_text("Межа готового архіву:",exact=False).wait_for(timeout=20000)
                     assert "91,67%" in balance.inner_text()
+                    gen_page.wait_for_function("document.querySelectorAll('.overview-site-balance .overview-methods-row .overview-methods-tile').length===3",timeout=20000)
+                    assert balance.locator(".overview-methods-tile[data-method=power] strong").inner_text().endswith("%")
                     boundary=balance.get_by_text("Межа готового архіву:",exact=False)
                     assert "447387" not in boundary.inner_text()
                     assert "447387" in boundary.get_attribute("title")
@@ -1657,11 +1659,12 @@ def run():
                     table_details.locator("summary").click()
                     profile.evaluate("(el)=>el.selectEnergyInterval(2)")
                     assert selected.locator(".rakurs-energy-value strong").all_text_contents()==["—"]*6
-                    assert balance.get_by_role("heading",name="Енергобаланс · V2",exact=True).count()==1
+                    assert balance.get_by_role("heading",name="Енергобаланс · за потужністю",exact=True).count()==1
                     assert balance.locator(".overview-v2-total").count()==2
                     assert balance.locator(".overview-v2-row .overview-energy-share-percent").count()==8
                     assert balance.locator(".overview-v2-coverage-title strong").text_content()=="91,67%"
-                    assert balance.locator(".overview-v2-coverage-legend [data-segment=partial]").evaluate("el=>getComputedStyle(el,'::before').backgroundImage.includes('repeating-linear-gradient')")
+                    assert balance.locator(".overview-v2-coverage-legend [data-segment=full]").inner_text().startswith("Є дані")
+                    assert balance.locator(".overview-v2-coverage-legend [data-segment=partial]").count()==0
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
                     method.locator("summary").click()
@@ -1838,8 +1841,14 @@ def run():
                     assert "40,0 %" in page.locator(".overview-weather").inner_text()
                     assert "NOAA GFS" in page.locator(".overview-weather").inner_text()
                     assert "DC-потенціал" in page.locator(".overview-weather").inner_text()
-                    assert page.locator(".overview-section-nav [data-overview-jump]").count()==4
-                    assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
+                    assert page.locator(".overview-section-nav").count()==0 and page.locator(".rv7-workspace-nav").count()==0
+                    # Redesign: engineering mode is the last, collapsed block; the header shows data age instead of tabs.
+                    assert page.locator("#rv7-engineering").count()==1 and page.locator("#rv7-engineering").get_attribute("open") is None
+                    assert page.evaluate("()=>{const e=document.querySelector('#rv7-engineering');const host=e.closest('.overview-engineering-host')||e;let n=host;while(n&&n.parentElement&&n.parentElement.tagName!=='MAIN')n=n.parentElement;return !!n&&!n.nextElementSibling}")
+                    assert page.locator(".rv7-tab").count()==0 and page.locator(".rv7-shortcuts").count()==0
+                    assert "Дані оновлено" in page.locator(".rv7-freshness").inner_text()
+                    assert page.locator(".rv7-chart-gear").count()==1
+                    page.wait_for_function("document.querySelector('[data-gap-count]')!==null")
                     assert page.locator(".rv7-autonomy-heading strong").inner_text()=="Оцінка автономності АКБ"
                     assert page.locator(".overview-weather-day[data-day-role=tomorrow]").count()==1
                     assert page.locator(".overview-forecast-peak").count()==2
@@ -1919,8 +1928,8 @@ def run():
                     assert png_w>=360 and png_h>=original_height+60
                     assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №1").count()==1
                     assert page.locator(".rv7-chart-stat").filter(has_text="PV · Deye №2").count()==1
-                    assert "Сонячний масив 1" not in page.locator(".rv7").inner_text()
-                    assert "Сонячний масив 2" not in page.locator(".rv7").inner_text()
+                    assert "Сонячний масив 1" not in page.locator(".rv7:not(.overview-engineering-host)").inner_text()
+                    assert "Сонячний масив 2" not in page.locator(".rv7:not(.overview-engineering-host)").inner_text()
                     print("RAKURS_V158_OVERVIEW_PV_IDENTITY=PASS")
                     print("RAKURS_V157_OVERVIEW_PNG=PASS")
                     print("RAKURS_DAILY_SHARED_AXIS_ALL_SERIES=PASS")
@@ -1933,7 +1942,7 @@ def run():
                     assert picker.input_value()==preferred_device
                     # The overview must be system-wide regardless of the persisted
                     # preference; all viewport cases above assert the same pair data.
-                    assert not any(word in page.locator(".rv7").inner_text().lower() for word in ["тестові дані", "демонстраційний стан"])
+                    assert not any(word in page.locator(".rv7:not(.overview-engineering-host)").inner_text().lower() for word in ["тестові дані", "демонстраційний стан"])
                     if width < 600:
                         assert page.locator("body.rakurs-v7-overview").count() == 1
                         for label in ["Deye №1", "Deye №2"]:
@@ -1952,7 +1961,7 @@ def run():
                     assert not page.locator(".rv7 .rv7-pill.is-live").count()
                     assert "Архів" in page.locator(".rv7-pill").first.inner_text()
                     assert page.locator(".rv7 .rv7-warnings").count() == 0
-                    assert "Покази вузла" not in page.locator(".rv7").inner_text()
+                    assert "Покази вузла" not in page.locator(".rv7:not(.overview-engineering-host)").inner_text()
                     assert page.evaluate(
                         "document.documentElement.scrollWidth <= window.innerWidth + 2"
                     ), "Live template introduced horizontal page overflow"
@@ -1966,12 +1975,10 @@ def run():
                         assert "Deye №2" in page.locator(".rv7-panel").text_content()
                         page.keyboard.press("Escape")
                         assert page.locator(".rv7-panel").count() == 0
-                        page.get_by_role("tab", name="Інженерний режим").click()
+                        page.locator("#rv7-engineering > summary").click()
                         assert page.locator(".rv7-engineer tbody tr").count() == 5
-                        assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
-                        page.locator("[data-overview-jump=flow]").click()
-                        assert page.get_by_role("tab",name="Огляд").get_attribute("aria-selected")=="true"
-                        assert page.locator(".rv7-workspace-nav + .overview-section-nav").count()==1
+                        assert page.locator(".overview-section-nav").count()==0 and page.locator(".rv7-tabs").count()==0
+                        assert page.locator(".rv7-diagram-card").is_visible()
                         page.locator(".rv7-mobile [data-node='inv1']").click()
                         page.locator(".rv7-panel a[href='#/parallel']").click()
                         page.wait_for_function("location.hash === '#/parallel'")
@@ -4066,6 +4073,7 @@ def run():
                 context=browser.new_context(viewport={"width":1440,"height":900},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();server.scenario="normal"
                 page.goto(base+"/",wait_until="load");wait_rendered(page)
+                page.locator("#rv7-engineering > summary").click()
                 page.locator(".rv7-layout-settings summary").click()
                 page.get_by_label("Висота графіків").select_option("large")
                 page.get_by_label("Швидкість відтворення").select_option("600")
@@ -4079,6 +4087,7 @@ def run():
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
                 assert page.locator(".rv7-monitor-kpi").evaluate_all("els=>els.map(e=>e.dataset.kpi)")==["pv","load","grid","battery","generator"]
                 assert page.locator(".rv7-chart-card").get_attribute("data-density")=="large"
+                page.locator("#rv7-engineering > summary").click()
                 page.locator(".rv7-layout-settings summary").click()
                 assert page.get_by_label("Швидкість відтворення").input_value()=="600"
                 page.get_by_role("button",name="Відновити розташування").click()
@@ -4088,13 +4097,13 @@ def run():
                 assert page.locator(".rv7-monitor-kpi[data-kpi=generator]").is_visible()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=generator] strong").count()==1
                 assert page.get_by_label("Швидкість відтворення").input_value()=="1200"
-                assert page.locator(".rv7-shortcuts a[href='#/events']").is_visible()
-                assert page.locator(".rv7-shortcuts a[href='#/system']").is_visible()
+                assert page.locator(".rv7-shortcuts").count()==0 and page.locator(".rv7-tabs").count()==0
                 context.close()
                 print("RAKURS_OVERVIEW_PERSONALIZATION_PERSIST_RESET=PASS")
                 for width,height in [(390,844),(1440,900)]:
                     context=browser.new_context(viewport={"width":width,"height":height},locale="uk-UA",reduced_motion="reduce")
                     page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
+                    page.locator("#rv7-engineering > summary").click()
                     controls=page.locator(".overview-module-settings")
                     controls.locator("summary").click()
                     page.get_by_label("Порядок додаткових блоків").select_option("weather-first")
@@ -4102,6 +4111,7 @@ def run():
                     assert page.locator(".rakurs-energy-section").is_hidden()
                     assert page.locator(".rv7 [data-node='pv1']").count()==2
                     page.reload(wait_until="load");wait_rendered(page)
+                    page.locator("#rv7-engineering > summary").click()
                     controls=page.locator(".overview-module-settings")
                     controls.locator("summary").click()
                     assert page.get_by_label("Порядок додаткових блоків").input_value()=="weather-first"
@@ -4121,6 +4131,7 @@ def run():
                 context=browser.new_context(viewport={"width":390,"height":844},locale="uk-UA",reduced_motion="reduce")
                 page=context.new_page();page.goto(base+"/",wait_until="load");wait_rendered(page)
                 assert page.locator(".rv7-monitor-kpis").is_hidden()
+                page.locator("#rv7-engineering > summary").click()
                 page.locator(".rv7-layout-settings summary").click()
                 page.get_by_label("Картки показників на телефоні").check()
                 assert page.locator(".rv7-monitor-kpis").is_visible()
@@ -4131,6 +4142,7 @@ def run():
                 page.reload(wait_until="load");wait_rendered(page)
                 assert page.locator(".rv7-monitor-kpis").is_visible()
                 assert page.locator(".rv7-monitor-kpi[data-kpi=pv]").is_hidden()
+                page.locator("#rv7-engineering > summary").click()
                 page.locator(".rv7-layout-settings summary").click()
                 assert page.get_by_label("Картки показників на телефоні").is_checked()
                 page.get_by_role("button",name="Відновити розташування").click()
@@ -4511,6 +4523,7 @@ def run():
                 page=context.new_page()
                 page.goto(base+"/",wait_until="load");wait_rendered(page)
                 page.wait_for_function("RakursV7.canAutoRefresh()")
+                page.locator("#rv7-engineering > summary").click()
                 settings=page.locator(".rv7-layout-settings")
                 assert not settings.locator(".rv7-layout-options").is_visible()
                 settings.locator("summary").click()
@@ -4612,7 +4625,7 @@ def run():
                         assert "5,100 кВт" in page.locator(
                             ".rv7-mobile [data-node='pv1'] .rv7-node-value").text_content()
                         assert page.locator(".rv7-warnings").count() == 1
-                        page.get_by_role("tab", name="Інженерний режим").click()
+                        page.locator("#rv7-engineering > summary").click()
                         assert "—" in page.locator(".rv7-engineer").text_content()
                     elif scenario == "empty":
                         assert "Немає даних" in page.locator(".rv7-top").text_content()

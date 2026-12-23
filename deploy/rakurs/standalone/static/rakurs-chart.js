@@ -176,6 +176,21 @@
     if(t>origin&&midnightFmt.format(new Date(t/1000))==="00:00")midnight.push({xAxis:t-origin});
    }
    const calendarSeries=grids.map((_,i)=>({id:"calendar-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:muted,width:1,type:"solid",opacity:.6},data:midnight}}));
+   // Missing stretches are named on the chart: they are lost evidence (link or polling outage), not zero power.
+   const gapClock=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+   const gapAreas=[],gapRef=present.find(l=>l.id!=="soc")||present[0];
+   if(gapRef){
+    const gapLimit=Math.max(gapRef.paired?25000000:gapRef.common?300000000:1200000000,120000000);
+    const known=gapRef.points.map(p=>({x:micros(p.timestamp)-origin,y:displayNumber(p,gapRef.id)})).filter(p=>Number.isFinite(p.x)&&p.y!==null).sort((a,b)=>a.x-b.x);
+    for(let i=1;i<known.length&&gapAreas.length<24;i++){
+     const a=known[i-1].x,b=known[i].x;
+     if(b-a<=gapLimit)continue;
+     const text=gapClock.format(new Date((origin+a)/1000))+"–"+gapClock.format(new Date((origin+b)/1000))+" · обрив зв’язку";
+     gapAreas.push([{xAxis:a,label:{show:(b-a)/last>=.05,position:"insideTop",color:muted,fontSize:11,formatter:()=>text}},{xAxis:b}]);
+    }
+   }
+   host.dataset.gapCount=String(gapAreas.length);
+   const gapSeries=grids.map((_,i)=>({id:"gaps-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markArea:{silent:true,itemStyle:{color:"rgba(220,38,38,.07)",borderColor:"rgba(220,38,38,.35)",borderType:"dashed",borderWidth:1},data:gapAreas}}));
    const fmt=(value,id)=>value===null?"—":M?.uiMetric(value,id==="soc"?"%":"кВт")??String(value);
    const tooltip=(params)=>{
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
@@ -188,7 +203,7 @@
    const cursorOnly=lastLayout&&layout.combined===lastLayout.combined&&layout.key===lastLayout.key&&layout.timestamps.length===lastLayout.timestamps.length&&layout.timestamps.every((t,i)=>t===lastLayout.timestamps[i])&&layout.theme===lastLayout.theme&&layout.small===lastLayout.small&&layout.lines.length===lastLayout.lines.length&&layout.lines.every((l,i)=>l.id===lastLayout.lines[i].id&&l.color===lastLayout.lines[i].color&&l.points===lastLayout.lines[i].points);
    if(cursorOnly){chart.setOption({series:[...markers,...cursorSeries]},{notMerge:false,lazyUpdate:false});}
    else{
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1||hasSoc&&!hasPower)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...bridged,...isolated,...markers,...cursorSeries,...calendarSeries],graphic:!hasPower&&!hasSoc?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1||hasSoc&&!hasPower)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...bridged,...isolated,...markers,...cursorSeries,...calendarSeries,...gapSeries],graphic:!hasPower&&!hasSoc?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
    }
    lastLayout=layout;
    host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.id!=="soc").length);host.dataset.socLayout=hasSoc&&!hasPower?"only":combined?"overlay":"separate";host.dataset.energyInterval=energyInterval?(intervalArea().length?"visible":"outside"):"";

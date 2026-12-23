@@ -65,6 +65,7 @@ def run():
                         cdp.send("CSS.startRuleUsageTracking")
                         page.goto(base + "/", wait_until="load")
                         fixture.wait_rendered(page)
+                        page.locator("#rv7-engineering > summary").click()
                         page.locator(".rv7-layout-settings summary").click()
                         page.locator(".rv7-layout-settings summary").click()
                         routes = ["overview"]

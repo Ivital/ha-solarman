@@ -1796,6 +1796,23 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertFalse(status["stored_samples_provenance_verified"])
             self.assertFalse(status["live_telemetry_ready"])
 
+    def test_poll_error_share_counts_failed_frames_per_device_index_range(self):
+        seen=[]
+        def fake_rows(sql,*a,**k):
+            return [{"id":1},{"id":2}]
+        def fake_one(sql,params=None,*a,**k):
+            seen.append((sql,params))
+            return {"n":100,"bad":1} if params==(1,) else {"n":50,"bad":0}
+        with patch.object(module,"rows",side_effect=fake_rows),patch.object(module,"one",side_effect=fake_one):
+            result=module.poll_error_share()
+        self.assertEqual(result,{"requests":150,"failed":1,"share_pct":0.667})
+        self.assertEqual([p for _,p in seen],[(1,),(2,)])
+        self.assertTrue(all("device_id=%s AND captured_at_utc>=" in sql and "MAX_EXECUTION_TIME" in sql for sql,_ in seen))
+        with patch.object(module,"rows",side_effect=fake_rows),patch.object(module,"one",return_value={"n":0,"bad":0}):
+            self.assertIsNone(module.poll_error_share())
+        with patch.object(module,"rows",side_effect=RuntimeError("db down")):
+            self.assertIsNone(module.poll_error_share())
+
     def test_collector_uses_heartbeat_success_and_state_not_just_switch(self):
         from datetime import timezone, timedelta
         now = datetime.now(timezone.utc).replace(tzinfo=None)
