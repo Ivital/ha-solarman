@@ -201,6 +201,8 @@ def capture_paired_snapshot(db, devices, *, heartbeat=None, counters=False, hour
 # Existing short, commissioned FC03 reads cover all thirteen identity words.
 # Keep these outside physical power batch UIDs; they are distinct observations.
 IDENTITY_SPANS = ((0,8),(11,8),(19,4))
+# Diagnostics treat identity as fresh for 300 s; it changes only on firmware replacement.
+IDENTITY_REFRESH_SECONDS = 180
 IDENTITY_ORDER = tuple((did,a,n) for a,n in IDENTITY_SPANS for did in (1,2))
 
 
@@ -328,7 +330,7 @@ def _capture_single_span(db,devices,slot,address,count,*,heartbeat=None,recovery
 class IdentityRefreshScheduler:
     """Independent fair lane: one read per opportunity, no burst or replay.
 
-    Target each span every 120 seconds, retry failures after 30 seconds.
+    Target each span every IDENTITY_REFRESH_SECONDS, retry failures after 30 seconds.
     The global 15 second spacing preserves power/background opportunities.
     No freshness credit is granted before successful archival.
     """
@@ -366,6 +368,6 @@ class IdentityRefreshScheduler:
             # monopolize identity refresh for the other slave.
             self.next_due=now+15
             state=capture_identity_span(db,devices,*key,heartbeat=heartbeat)
-            self.due[key]=now+(120 if state=="saved" else 30)
+            self.due[key]=now+(IDENTITY_REFRESH_SECONDS if state=="saved" else 30)
             LOG.info("Identity refresh slot=%s address=%s count=%s state=%s",*key,state)
             return

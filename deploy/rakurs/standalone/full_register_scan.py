@@ -229,7 +229,22 @@ FRESHNESS_RETRY_SECONDS = 60
 FAST = ((552,7),)+FRESHNESS_SPANS+((0,8),(11,8),(19,4),(604,105),(650,10),(587,8))
 SLOW = tuple(g for g in PRIORITY if g not in FAST and g!=(19,2))
 EXTENDED_RETRY_SECONDS = 3600
-MAIN_SWEEP_QUOTA = 4
+# Background budget per device per scheduling cycle. The ordinary catalog
+# sweep is discovery/evidence only: no application page needs a catalog
+# register younger than its own freshness budget except the configuration
+# and identity groups scheduled explicitly below.
+MAIN_SWEEP_QUOTA = 2
+# Configuration groups (TOU, battery and grid settings) are consumed with a
+# 600 s freshness limit. CONFIG_PER_CYCLE groups per cycle keeps a full pass
+# near four cycles instead of ten.
+CONFIG_PER_CYCLE = 4
+# Identity words change only on firmware replacement; the diagnostics panel
+# shows them as fresh for 300 s. BMS limits/alarms and battery capacity are
+# consumed with a 600 s limit.
+IDENTITY_GROUPS = ((0,8),(11,8),(19,4))
+IDENTITY_REFRESH_SECONDS = 180
+SLOW_REFRESH_GROUPS = ((102,1),(218,2),(220,2))
+SLOW_REFRESH_SECONDS = 300
 EXTENDED_PROBE_INTERVAL = 60
 EXTENDED_FAILURE_LIMIT = 3
 EXTENDED_BACKOFF_SECONDS = 900
@@ -239,7 +254,13 @@ _STATES = {}
 def priority_delay(group, status, quality):
     if group in FRESHNESS_SPANS:
         return FRESHNESS_REFRESH_SECONDS if status=="ok" and quality=="good" else FRESHNESS_RETRY_SECONDS
-    return 0 if status=="ok" else 60
+    if status!="ok":
+        return 60
+    if group in IDENTITY_GROUPS:
+        return IDENTITY_REFRESH_SECONDS
+    if group in SLOW_REFRESH_GROUPS:
+        return SLOW_REFRESH_SECONDS
+    return 0
 
 
 def catalog_addresses():
@@ -328,7 +349,7 @@ class Sweep:
 
     def priority_cycle(self, now):
         # Start with identity and real active power; rotate other priorities.
-        # Take at most two settings groups before the remaining telemetry.
+        # Take at most CONFIG_PER_CYCLE settings groups before the remaining telemetry.
         fast=[g for g in FAST if self.priority_after[g]<=now]
         def rotate(queue, count):
             result=[]
@@ -338,10 +359,10 @@ class Sweep:
                 if self.priority_after[g]<=now and g not in fast:
                     result.append(g)
             return result
-        config=rotate(self.config_queue,2)
+        config=rotate(self.config_queue,CONFIG_PER_CYCLE)
         slow=rotate(self.slow_queue,len(self.slow_queue))
         self.slow_queue.rotate(-1)
-        # Interleave two config groups with remaining telemetry. Retain
+        # Interleave config groups with remaining telemetry. Retain
         # the queue rotation across cycles even if budget runs out.
         return deque(dict.fromkeys(fast+config+slow))
 
@@ -536,7 +557,8 @@ def capture_supplemental(db, device, *, deadline, permit, heartbeat=None, paired
                 group=state.next(monotonic(),extended=False)
             if allow_extended and group is None and extended_attempted==0 and state.extended_after<=monotonic():
                 group=state.next(monotonic(),extended=True)
-            if group is None:group=state.next(monotonic(),extended=False)
+            # No fill-in: once priorities and the sweep quota are spent the
+            # cycle ends instead of reading the catalog until MAX_REQUESTS.
         if group is None:break
         if not priority:
             if group[0]>=10000:extended_attempted+=1
