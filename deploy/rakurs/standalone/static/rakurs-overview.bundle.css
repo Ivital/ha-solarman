@@ -3023,3 +3023,5 @@ body[data-route=overview] .rv7-balance-row .rv7-autonomy-heading>.rv7-link{flex:
 }
 body[data-route=overview] :is(.overview-energy-diagnostics,.overview-counters-diagnostics)>*{min-width:0;max-width:100%}
 body[data-route=overview] .rv7-engineering-section>.rv7-engineer{grid-template-columns:minmax(0,1fr)}
+/* The energy-section chip style above must not hide which method is selected */
+body[data-route=overview] .rakurs-energy-section .overview-energy-switch .rv7-range[aria-pressed=true]{background:var(--v7-accent-bg);color:var(--v7-primary);border-color:var(--v7-primary);font-weight:700}
