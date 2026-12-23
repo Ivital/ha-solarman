@@ -116,7 +116,7 @@ load_plan(){
                 [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
                 NEW_FILES+=("$entry")
                 continue ;;
-            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_profile.py|pv_forecast.py|pv_topology_forecast.py|full_register_scan.py|paired_capture.py|templates/index.html) ;;
+            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_profile.py|pv_forecast.py|pv_topology_forecast.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
                 # Existing modules in subsequent releases follow the ordinary
                 # exact M/baseline/backup checks. Additions remain pinned.
@@ -286,6 +286,20 @@ load_plan(){
                 esac
                 [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo "REPO_ONLY_NOT_DEPLOYED=$entry"
+                continue ;;
+            "$PREFIX/full_register_scan.py"|"$PREFIX/paired_capture.py")
+                # Poller-owned modules, installed by the poller deploy only. The
+                # web copies are older and the site imports just catalog_addresses
+                # from full_register_scan, so this release leaves them untouched.
+                [[ "$BASE" == f1d10e9434f5eee27337d81480a596ba851c7f4f ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'M\t'"$entry" ]]
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                case "$entry" in
+                    "$PREFIX/full_register_scan.py") expected_blob=2902d0a70bd5576ff52c6a2661e42e5ccf4bd329 ;;
+                    "$PREFIX/paired_capture.py") expected_blob=73c35c4d5bfee3dcca79e707066229a9f5b851f8 ;;
+                esac
+                [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo "POLLER_OWNED_NOT_DEPLOYED=$entry"
                 continue ;;
             "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service"|"$PREFIX/pv_topology.example.json"|"$PREFIX/PV_PROFILE.md"|"$PREFIX/POLLING_OPERATIONS_UA.md"|"$PREFIX/PV_FORECAST.md"|"$PREFIX/ops/accept_v170_live.sh"|"$PREFIX/ops/commission_load_losses.py"|"$PREFIX/ops/deploy_decoder_verified_decode_main.sh") continue ;;
         esac
