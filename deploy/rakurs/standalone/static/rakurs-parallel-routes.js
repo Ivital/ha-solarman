@@ -631,7 +631,7 @@ async function renderParallel(cycle) {
     card.appendChild(metrics);
     const open=element("button","rv7-range equipment-open-inverter","Сторінка інвертора");open.type="button";
     open.addEventListener("click",()=>{
-      state.selectedDeviceKey=device.device_key;state.selectedSlotNo=Number(device.slot_no);state.energyBoardMode=String(device.slot_no);
+      state.selectedDeviceKey=device.device_key;state.selectedSlotNo=Number(device.slot_no);
       try{root.localStorage.setItem("rakurs.selectedDeye",device.device_key);}catch(_error){}
       root.location.hash="#/inverter";
     });

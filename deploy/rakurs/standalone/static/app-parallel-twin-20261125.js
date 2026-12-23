@@ -829,7 +829,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
   }
   if (!current(cycle)) return;
 
-  const boardHost = element("div",v7?"v7-host":"energy-board-host");
+  const boardHost = element("div",v7?"v7-host":"overview-unavailable-host");
   main.appendChild(boardHost);
   const twinPromise = preparedDevices !== null ? Promise.resolve(preparedDevices) :
     fetchParallelDevices(cycle).catch(() => null);
@@ -862,29 +862,9 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
       });
       return;
     }
-    if (!window.RakursEnergyBoard || typeof window.RakursEnergyBoard.render !== "function") {
-      clear(boardHost);
-      boardHost.appendChild(createEmpty("Енергетична схема поки недоступна",
-        "Збережені показники доступні нижче. Оновіть сторінку."));
-      return;
-    }
-    window.RakursEnergyBoard.render(boardHost,{
-      document, devices:devices||[], fallbackValues:values,
-      selectedDeviceKey:state.selectedDeviceKey, selectedSlotNo:state.selectedSlotNo,
-      mode:state.energyBoardMode||"system", status:state.status, loading,
-      onMode:(mode)=>{
-        state.energyBoardMode=mode;
-        if (mode!=="system") {
-          const chosen=(boardDevices||[]).find(d=>String(d.slot_no)===mode);
-          if (chosen) {
-            state.selectedDeviceKey=chosen.device_key;
-            state.selectedSlotNo=chosen.slot_no;
-            try {localStorage.setItem("rakurs.selectedDeye",chosen.device_key);}catch(_error){}
-          }
-        }
-        render();
-      }
-    });
+    clear(boardHost);
+    boardHost.appendChild(createEmpty("Енергетична схема поки недоступна",
+      "Збережені показники доступні нижче. Оновіть сторінку."));
   }
   if (!v7 || preparedDevices === null) showBoard([],true);
   const [resolvedDevices,topology]=await Promise.all([twinPromise,pvTopologyPromise]);pvTopology=topology;
@@ -2091,7 +2071,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-41b3f375de31f9b7":key==="parallel"?"git-4489a667610e8a91":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-41b3f375de31f9b7":key==="parallel"?"git-aa6d718fbea9c4bb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -2392,7 +2372,6 @@ async function boot() {
       if(!picked)return;
       state.selectedDeviceKey=picked.device_key;
       state.selectedSlotNo=picked.slot_no;
-      state.energyBoardMode=String(picked.slot_no);
       try {if(typeof localStorage!=="undefined")
         localStorage.setItem("rakurs.selectedDeye",picked.device_key);
       } catch(_error) {}

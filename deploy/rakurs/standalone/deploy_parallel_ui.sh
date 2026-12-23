@@ -119,7 +119,6 @@ if command -v node >/dev/null 2>&1; then
   node --check "$HERE/static/app.js"
   node --check "$HERE/static/app-stable-20261124.js"
   node --check "$HERE/static/rakurs-page-theme-20261126.js"
-  node --check "$HERE/static/rakurs-energy-board-20261126.js"
   node --check "$HERE/static/rakurs-mobile-nav-20261126.js"
   node --check "$HERE/static/rakurs-v7-model.js"
   node --check "$HERE/static/rakurs-v7.js"
