@@ -1,2 +1,10 @@
-base=1f020ec66ee8929144a5bc8590115334f7f5daf5
-alert_monitor.py
+base=3cee1c13956eac6129f27a1f0f067d379a9866df
+common_power_history.py
+weather_pv_blueprint.py
+static/app-parallel-twin-20261125.js
+static/app-stable-20261124.js
+static/app.js
+static/rakurs-chart.js
+static/rakurs-v7-model.js
+static/rakurs-v7.js
+templates/index.html

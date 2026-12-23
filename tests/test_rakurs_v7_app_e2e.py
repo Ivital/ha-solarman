@@ -1056,18 +1056,24 @@ class Handler(BaseHTTPRequestHandler):
             key=args.get("key",[""])[0]
             start=datetime.fromisoformat(args["start"][0].replace("Z","+00:00"))
             end=datetime.fromisoformat(args["end"][0].replace("Z","+00:00"))
+            minute=args.get("grid")==["utc1"]
             if (any(k in args for k in ("device","around","before")) or
                     key not in {"pv_power","load_power","battery_power","grid_power"} or
-                    not timedelta(0)<end-start<=timedelta(hours=25)):
+                    not timedelta(0)<end-start<=timedelta(hours=25) or
+                    (minute and (args.get("method")!=["aligned-v1"] or end-start>timedelta(hours=24)))):
                 self.reply({"error":"invalid common history request"},400)
                 return
             def utc(t):
                 return t.isoformat(timespec="microseconds").replace("+00:00","Z")
             buckets=[]
             t=start
-            grid=getattr(self.server,"utc_history_grid",False) and args.get("grid")==["utc5"]
+            if minute and getattr(self.server,"minute_grid_down",False):
+                self.reply({"error":"minute grid unavailable"},503)
+                return
+            grid=minute or (getattr(self.server,"utc_history_grid",False) and args.get("grid")==["utc5"])
+            step=1 if minute else 5
             while t<end:
-                boundary=(t.replace(second=0,microsecond=0,minute=t.minute//5*5)+timedelta(minutes=5)
+                boundary=(t.replace(second=0,microsecond=0,minute=t.minute//step*step)+timedelta(minutes=step)
                           if grid else t+timedelta(minutes=5))
                 finish=min(end,boundary)
                 seconds=(finish-t).total_seconds()
@@ -1088,14 +1094,14 @@ class Handler(BaseHTTPRequestHandler):
             payload={"signal_key":key,"scope":"common_eight_stream_history",
                 "method":"common_covered_linear_segments_signed_sum_before_direction_split_bracket_v2",
                 "estimated":True,"aggregation_verified":False,"physical_loss_verified":False,
-                "resolution":"common_bucket_mean","bucket_seconds":300,"source_signature":"a"*64,
+                "resolution":"common_bucket_mean","bucket_seconds":60 if minute else 300,"source_signature":"a"*64,
                 "aligned_axis":"interval_midpoint_utc_v1","soc_method":"bounded_interval_mean",
                 "aligned_channels":["pv1","pv2","pv","load","battery","grid","soc","soc-other"],
                 "branch_history":"common_signed_mean_v1","branch_channels":["load1","load2","battery1","battery2","grid1","grid2"],
                 "state":"unavailable" if all(b["state"]=="missing" for b in buckets) else "estimated",
                 "first":utc(start),"last":utc(end),"buckets":buckets,
                 **({"generator_history":"verified_master_full_interval_v1","generator_source":"master_only"} if scenario=="gen-history" else {}),
-                **({"history_grid":"utc5_clipped_v1"} if grid else {})}
+                **({"history_grid":"utc1_clipped_v1" if minute else "utc5_clipped_v1"} if grid else {})}
             if args.get("format")==["common-compact-v1"]:
                 payload["bucket_format"]="common-compact-v1"
                 payload["buckets"]=[
@@ -1727,8 +1733,11 @@ def run():
                     before_empty=len(server.calls)
                     page.locator(".rv7-custom-period").evaluate("(el)=>{el.open=true}")
                     period=page.locator(".rv7-custom-period .settings-fields")
-                    period.locator("input[type=datetime-local]").first.fill("2026-11-25T02:05")
-                    period.locator("input[type=datetime-local]").last.fill("2026-11-25T02:10")
+                    # The previous step leaves its last paired point (02:10:21) as the
+                    # cursor; pick a window that cannot contain it so the cursor is
+                    # dropped and only the empty-period message remains.
+                    period.locator("input[type=datetime-local]").first.fill("2026-11-25T02:00")
+                    period.locator("input[type=datetime-local]").last.fill("2026-11-25T02:05")
                     period.get_by_role("button",name="Застосувати період").click()
                     page.wait_for_function("""()=>document.querySelector(".rv7-note")?.dataset.historyMode==="physical_batch_v1"&&document.querySelector(".rv7-chart-status")?.textContent.includes("За цей період немає архівних вимірювань")""",timeout=20000)
                     detail_requests=[parse_qs(urlsplit(p).query) for _,p in server.calls[before_empty:] if urlsplit(p).path=="/api/v1/history/range"]
@@ -1751,10 +1760,10 @@ def run():
                     ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls
                             if urlsplit(path).path=="/api/v1/history/range"]
                     common=[q for q in ranges if q.get("net")==["1"]]
-                    assert len(common)==1 and common[0]["grid"]==["utc5"],common
+                    assert len(common)==1 and common[0]["grid"]==["utc1"],common
                     assert common[0]["start"]==["2026-11-24T00:16:18.000Z"],common
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===289)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===4""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     print("RAKURS_V104_LEGACY_GRID_VISIBILITY_MIGRATION=PASS")
@@ -1762,6 +1771,29 @@ def run():
                 finally:
                     server.utc_history_grid=False
                     cached.close()
+                # A failed one-minute request must not leave the overview empty:
+                # the page asks for the cached five-minute grid and still draws.
+                server.minute_grid_down=True
+                server.calls=[]
+                fallback=browser.new_context(viewport={"width":1366,"height":768})
+                try:
+                    page=fallback.new_page()
+                    page.add_init_script("""localStorage.setItem(\'rakurs.overview.preferences\',JSON.stringify({series:[\'pv1\',\'pv2\',\'load\',\'soc\'],seriesVersion:2}));""")
+                    page.goto(base+"/",wait_until="load")
+                    wait_rendered(page)
+                    ranges=[parse_qs(urlsplit(path).query) for verb,path in server.calls
+                            if urlsplit(path).path=="/api/v1/history/range"]
+                    common=[q for q in ranges if q.get("net")==["1"]]
+                    # The API wrapper may repeat a failed GET once, so only the order matters:
+                    # minute requests first, then exactly one cached five-minute request.
+                    grids=[q["grid"] for q in common]
+                    assert len(grids)>=2 and grids[-1]==["utc5"] and all(g==["utc1"] for g in grids[:-1]),common
+                    assert all(q["start"]==common[0]["start"] and q["end"]==common[0]["end"] for q in common),common
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length>=3&&lines.every(s=>s.data.length>200&&s.data.length<400&&s.data.some(p=>p[1]!==null));}""")
+                    print("RAKURS_OVERVIEW_MINUTE_GRID_FALLBACK_TO_FIVE_MINUTES=PASS")
+                finally:
+                    server.minute_grid_down=False
+                    fallback.close()
                 for width, height, theme in [(360, 780, "light"), (390, 844, "light"),
                                              (412, 915, "dark"), (430, 932, "light"), (768, 1024, "light"),
                                              (1366, 768, "dark"), (1920, 1080, "light")]:
@@ -1864,7 +1896,7 @@ def run():
                     assert common[0]["end"]==["2026-11-25T00:16:18.000Z"],common
                     assert not raw,raw
                     assert common[0]["method"]==["aligned-v1"]
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===288)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id===\'grid\');return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     assert page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"

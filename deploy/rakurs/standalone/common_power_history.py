@@ -16,6 +16,9 @@ from .energy_period_rollup import source_signature
 from .verified_decode import approved_mapping_revisions
 
 BUCKET_SECONDS=300
+# Optional one-minute UTC grid for windows of at most 24 h (V7 overview chart).
+MINUTE_BUCKET_SECONDS=60
+HISTORY_GRIDS={BUCKET_SECONDS:"utc5_clipped_v1",MINUTE_BUCKET_SECONDS:"utc1_clipped_v1"}
 MAX_WINDOW=timedelta(hours=25)
 BRANCH_HISTORY_VERSION="common_signed_mean_v1"
 GEN_HISTORY_VERSION="verified_master_full_interval_v1"
@@ -37,9 +40,11 @@ def aligned_source_signature(power_signature, selected, soc_bindings, generator_
         sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
-def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_grid=False):
+def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_grid=False,bucket_seconds=BUCKET_SECONDS):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
+    if bucket_seconds not in HISTORY_GRIDS or (bucket_seconds!=BUCKET_SECONDS and not utc_grid):
+        raise ValueError("Unsupported common history bucket")
     if set(streams)!=set(KEYS):
         raise ValueError("Expected eight source streams")
     times={k:[t for t,v in streams[k]] for k in KEYS}
@@ -58,8 +63,9 @@ def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_gri
     while left<hi:
         # UTC-aligned edges are independent of cache availability. Keep
         # operator-selected endpoints exact, including fractional seconds.
-        boundary=left.replace(minute=(left.minute//5)*5,second=0,microsecond=0) if utc_grid else left
-        right=min(boundary+timedelta(seconds=BUCKET_SECONDS),hi)
+        boundary=(left.replace(minute=(left.minute//5)*5,second=0,microsecond=0) if bucket_seconds==BUCKET_SECONDS
+                  else left.replace(second=0,microsecond=0)) if utc_grid else left
+        right=min(boundary+timedelta(seconds=bucket_seconds),hi)
         sliced={}
         for k,ts in times.items():
             i=max(0,bisect_right(ts,left)-1)
@@ -117,19 +123,21 @@ def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_gri
     duration=seconds(hi-lo)
     return {"state":"estimated" if covered else "unavailable",
             "method":COVERAGE_METHOD,
-            "resolution":"common_bucket_mean","bucket_seconds":BUCKET_SECONDS,
+            "resolution":"common_bucket_mean","bucket_seconds":bucket_seconds,
             "first":lo,"last":hi,"covered_seconds":covered,
             "excluded_seconds":duration-covered,"coverage_pct":covered*100/duration,
             "aggregation_verified":False,"physical_loss_verified":False,
             "estimated":True,"grid_source":"native_grid_report","buckets":buckets,
-            **({"history_grid":"utc5_clipped_v1"} if utc_grid else {}),
+            **({"history_grid":HISTORY_GRIDS[bucket_seconds]} if utc_grid else {}),
             **({"branch_history":BRANCH_HISTORY_VERSION,"branch_channels":list(BRANCH_CHANNELS)} if aligned else {}),
             **({"generator_history":GEN_HISTORY_VERSION,"generator_source":"master_only"} if generator_stream is not None else {})}
 
 
-def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
+def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False,bucket_seconds=BUCKET_SECONDS):
     if not lo<hi<=lo+MAX_WINDOW:
         raise ValueError("Expected bounded common history window")
+    if bucket_seconds not in HISTORY_GRIDS or (bucket_seconds!=BUCKET_SECONDS and not (aligned and utc_grid)):
+        raise ValueError("Unsupported common history bucket")
     started=monotonic()
     db=open_db()
     calls=0
@@ -196,7 +204,7 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False):
                  for k,b in selected.items()}
         soc_streams={did:query_common_points(query,b,lo,hi,now) for did,b in soc_bindings.items()} if aligned else None
         generator_stream=(query_common_points(query,generator_binding,lo,hi,now,strict_span=True) if generator_binding else []) if aligned else None
-        result=build_history(streams,lo,hi,soc_streams=soc_streams,generator_stream=generator_stream,utc_grid=utc_grid)
+        result=build_history(streams,lo,hi,soc_streams=soc_streams,generator_stream=generator_stream,utc_grid=utc_grid,bucket_seconds=bucket_seconds)
         if aligned:
             result.update(aligned_axis="interval_midpoint_utc_v1",soc_method="bounded_interval_mean",
                           aligned_channels=["pv1","pv2","pv","load","battery","grid","soc","soc-other"],

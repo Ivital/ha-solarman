@@ -416,6 +416,9 @@ def history_range():
             abort(400,description="Непідтримуваний спільний показник")
         if end-start>MAX_WINDOW or any(request.args.get(k) for k in ("device","around","before")):
             abort(400,description="Спільний архів: до 25 годин, без вибору окремого пристрою")
+        minute_grid=request.args.get("grid")=="utc1"
+        if minute_grid and (request.args.get("method")!="aligned-v1" or end-start>timedelta(hours=24)):
+            abort(400,description="Хвилинна сітка: лише вирівняна історія, до 24 годин")
         try:
             if request.args.get("method")=="aligned-v1":
                 devices=parallel_registered_devices()
@@ -423,7 +426,10 @@ def history_range():
                     return load_history(open_db,devices,lo,hi,aligned=True)
                 report=None
                 cache_file=os.environ.get("RAKURS_HISTORY_CACHE_FILE")
-                if cache_file:
+                if minute_grid:
+                    # One-minute buckets are calculated live; the cache holds 5-minute buckets only.
+                    report=load_history(open_db,devices,start,end,aligned=True,utc_grid=True,bucket_seconds=60)
+                elif cache_file:
                     from .history_cache import cached_report,replay_events
                     report=cached_report(cache_file,live,start,end,
                                          one("SELECT UTC_TIMESTAMP(6) AS utc")["utc"],

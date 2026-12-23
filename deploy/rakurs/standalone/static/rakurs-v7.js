@@ -1293,7 +1293,10 @@
    const usePaired=pairedMode;
    const commonRequest=usePaired||!hasRange||!planned.some(item=>!item.frameOnly)?null:Promise.resolve().then(()=>{
     if(!hasRange||typeof config.commonHistoryLoader!=="function")throw Error("Common history unavailable");
-    return M.loadAlignedHistory(config.commonHistoryLoader,readStart,readEnd,owned,(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;},2);
+    const progressText=(done,total)=>{const progress=chartbox.querySelector(".rv7-chart-status");if(!scope.cancelled&&current===revision&&progress)progress.textContent="Завантаження архіву… "+done+" / "+total;};
+    const load=grid=>M.loadAlignedHistory(config.commonHistoryLoader,readStart,readEnd,owned,progressText,2,grid);
+    // Windows up to 24 h use one-minute buckets; any failure falls back to the cached 5-minute grid.
+    return readEnd-readStart<=86400000?load("utc1").catch(error=>{if(owned())throw error;return load("utc5");}):load("utc5");
    });
    const got=await Promise.allSettled(planned.map(async item=>{
     if(usePaired){
