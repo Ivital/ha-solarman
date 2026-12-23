@@ -169,7 +169,32 @@ load_plan(){
     [[ "$(printf '%s\n' "${FILES[@]}" | sort -u | wc -l)" -eq "${#FILES[@]}" ]]
     mapfile -t changed < <(gituser diff --name-only "$BASE" "$target")
     for entry in "${changed[@]}"; do
+        # 2026-12 cleanup release: repository-only deletions. A removed file is
+        # never installed; it is accepted only if it was never a web file of this
+        # release and the target runtime layout no longer manages it.
+        if [[ "$BASE" == b5a994e28115a5e22601a6c6eb2f8a602a0d7048 && "$entry" == "$PREFIX/"* ]] &&
+           [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'D\t'"$entry" ]]; then
+            if printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" ||
+               gituser show "$target:$PREFIX/ops/runtime-layout.json" | grep -Fq "\"${entry#"$PREFIX/"}\""; then
+                echo "OUT_OF_SCOPE=$entry"; exit 1
+            fi
+            echo "REMOVED_REPO_ONLY_NOT_DEPLOYED=$entry"
+            continue
+        fi
         case "$entry" in
+            .github/workflows/deye-readonly.yml|"$PREFIX/deploy_parallel_ui.sh"|"$PREFIX/ops/runtime-layout.json")
+                # Reviewed repository-only edits of the same cleanup; pinned blobs.
+                [[ "$BASE" == b5a994e28115a5e22601a6c6eb2f8a602a0d7048 ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'M\t'"$entry" ]]
+                [[ "$(gituser ls-tree "$target" -- "$entry" | cut -d' ' -f1)" == 100644 ]]
+                case "$entry" in
+                    .github/workflows/deye-readonly.yml) expected_blob=236bfaa24e69f57b12d4fec8980e0c8cb1eab491 ;;
+                    "$PREFIX/deploy_parallel_ui.sh") expected_blob=d5fdf67d7d1e8fedc06bc42c3f0c055d50b6b02d ;;
+                    "$PREFIX/ops/runtime-layout.json") expected_blob=ce04011a62738d7171c7b08e651af22258245535 ;;
+                esac
+                [[ "$(gituser rev-parse "$target:$entry")" == "$expected_blob" ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                echo "REPO_ONLY_NOT_DEPLOYED=$entry"
+                continue ;;
             .github/workflows/rakurs-release-gate.yml)
                 # Reviewed frontend browser CI transition; repository-only,
                 # never installed into WEB/PUBLIC. Keep this exception exact.
