@@ -269,7 +269,7 @@ class FullRegisterScanTests(unittest.TestCase):
             groups=list(state.priority_cycle(cycle*60))
             fast_count=len(scan.FAST)
             self.assertEqual(groups[:fast_count],list(scan.FAST))
-            configs.update(groups[fast_count:fast_count+2])
+            configs.update(groups[fast_count:fast_count+scan.CONFIG_PER_CYCLE])
         self.assertTrue(set(scan.CONFIG_SPANS)<=configs|set(scan.FAST))
         from standalone.commission_v88_bulk import definitions
         spans=scan.FAST+scan.CONFIG_SPANS
@@ -369,8 +369,12 @@ class FullRegisterScanTests(unittest.TestCase):
             report=scan.capture_supplemental(None,device,deadline=130,permit=lambda:True)
         addresses=[c.args[0]["register_address"] for c in calls.call_args_list]
         self.assertEqual(addresses[:7],list(range(100,107)))
+        # The ordinary sweep gets exactly its quota before the optional
+        # probe, and nothing refills the cycle after the quota is spent.
         self.assertEqual([a for a in addresses[:addresses.index(10000)] if 300<=a<310],
-                         [300,301,302,303])
+                         list(range(300,300+scan.MAIN_SWEEP_QUOTA)))
+        self.assertEqual([a for a in addresses if 300<=a<310],
+                         list(range(300,300+scan.MAIN_SWEEP_QUOTA)))
         self.assertEqual(report["extended_groups"],1)
         self.assertEqual(report["extended_consecutive_failures"],1)
         self.assertEqual(report["attempted_groups"],16)

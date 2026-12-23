@@ -173,7 +173,7 @@ class IdentityRefreshTests(unittest.TestCase):
             self.clock.return_value=190
             scheduler.tick(self.db)
             self.assertEqual(capture.call_args.args[2:],(1,0,8))
-            self.assertEqual(scheduler.due[(1,0,8)],310)
+            self.assertEqual(scheduler.due[(1,0,8)],190+paired.IDENTITY_REFRESH_SECONDS)
             self.clock.return_value=205
             paired.persistent_rtu.quarantined.return_value=True
             scheduler.tick(self.db)
