@@ -95,6 +95,29 @@
  function create(host,onPick,options={}){
   if(!root.echarts||root.echarts.version!=="6.1.0"||!host?.isConnected)return null;
   const chart=root.echarts.init(host,null,{renderer:"canvas",devicePixelRatio:Math.min(2,root.devicePixelRatio||1)});
+  // Named gaps: a small HTML label over the band (a narrow markArea cannot hold a readable text).
+  let gapLabelSpec=[];
+  const paintGapLabels=()=>{
+   try{
+    if(getComputedStyle(host).position==="static")host.style.position="relative";
+    let layer=host.querySelector(":scope > .rv7-gap-overlay");
+    if(!gapLabelSpec.length){layer?.remove();return;}
+    if(!layer){layer=document.createElement("div");layer.className="rv7-gap-overlay";layer.setAttribute("aria-hidden","true");host.appendChild(layer);}
+    const rect=chart.getModel().getComponent("grid",0)?.coordinateSystem?.getRect();
+    if(!rect){layer.replaceChildren();return;}
+    const left=rect.x,right=rect.x+rect.width,labels=[];let edge=-1e9;
+    for(const g of gapLabelSpec){
+     const x1=chart.convertToPixel({xAxisIndex:0},g.a),x2=chart.convertToPixel({xAxisIndex:0},g.b);
+     if(!Number.isFinite(x1)||!Number.isFinite(x2)||x2<left||x1>right)continue;
+     const pill=document.createElement("span");pill.className="rv7-gap-pill";pill.textContent=g.span+" · обрив зв’язку";
+     const w=pill.textContent.length*6.4+20,mid=(Math.max(x1,left)+Math.min(x2,right))/2,x=Math.max(left,Math.min(right-w,mid-w/2));
+     if(x<edge+4)continue;
+     edge=x+w;pill.style.left=x.toFixed(1)+"px";pill.style.top=(rect.y+4).toFixed(1)+"px";labels.push(pill);
+    }
+    layer.replaceChildren(...labels);
+   }catch(_error){}
+  };
+  chart.on("finished",paintGapLabels);
   let state=null,disposed=false,rangeKey="",zoom=null,refresh=null,lastLayout=null,overlay=!!options.overlay,layoutInput=null;
   const pointCache=new WeakMap();
   let energyInterval=null;
@@ -198,9 +221,10 @@
      if(b-a<=gapLimit)continue;
      const span=gapClock.format(new Date((origin+a)/1000))+"–"+gapClock.format(new Date((origin+b)/1000)),text=span+" · обрив зв’язку";
      gapSpans.push({a,b,span});
-     gapAreas.push([{xAxis:a,label:{show:(b-a)/last>=.05,position:"insideTop",color:muted,fontSize:11,formatter:()=>text}},{xAxis:b}]);
+     gapAreas.push([{xAxis:a,label:{show:false,formatter:()=>text}},{xAxis:b}]);
     }
    }
+   gapLabelSpec=gapSpans;
    host.dataset.gapCount=String(gapAreas.length);
    host.dataset.tailCount=String(tails.length);
    // Narrow bands cannot hold a readable label: the same intervals go to the tooltip and to a caption under the chart.

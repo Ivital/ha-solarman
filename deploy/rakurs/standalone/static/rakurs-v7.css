@@ -2025,3 +2025,17 @@ body[data-route=overview] .rv7-engineering-section .rv7-eng-row>:not(summary){ma
 body[data-route=overview] .rv7-engineering-section>.rv7-engineer>.rv7-layout-help{order:-1;margin:0 0 4px}
 body[data-route=overview] .rv7-engineering-section .rv7-engineer-sources>.rv7-engineer-table{margin:0 8px 8px}
 body[data-route=overview] .rv7-engineering-section .rv7-engineer-sources>.rv7-engineer-nav{margin:0 8px 8px;padding:4px}
+
+.rv7-gap-overlay{position:absolute;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.rv7-gap-pill{position:absolute;white-space:nowrap;font-size:11.5px;font-weight:600;line-height:1.3;color:#9a3412;background:#fff7ed;border:1px solid #fdba74;border-radius:11px;padding:2px 9px}
+body[data-theme=dark] .rv7-gap-pill{color:#fdba74;background:#3a2a1a;border-color:#7c4a1d}
+body[data-route=overview] .rv7-engineering-section .overview-energy-diagnostics,body[data-route=overview] .rv7-engineering-section .overview-counters-diagnostics{display:contents}
+body[data-route=overview] .rv7-engineering-section .rv7-layout-settings{order:1}
+body[data-route=overview] .rv7-engineering-section .rv7-threshold-row{order:2}
+body[data-route=overview] .rv7-engineering-section .rv7-engineer-sources{order:3}
+body[data-route=overview] .rv7-engineering-section .overview-module-settings{order:4}
+body[data-route=overview] .rv7-engineering-section .overview-hour-boundaries{order:5}
+body[data-route=overview] .rv7-engineering-section .overview-counter-summary-row{order:6}
+body[data-route=overview] .rv7-engineering-section .rakurs-energy-table{order:7}
+body[data-route=overview] .rv7-engineering-section .overview-energy-quality{order:8}
+body[data-route=overview] .rv7-engineering-section .overview-method-row{order:9}

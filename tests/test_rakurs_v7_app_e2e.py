@@ -1885,6 +1885,11 @@ def run():
                     assert "Пунктир у кінці ліній" in text,text
                     assert gap_page.locator(".rv7-echarts").get_attribute("data-tail-count")!="0"
                     assert gap_page.evaluate("""()=>echarts.getInstanceByDom(document.querySelector(".rv7-echarts")).getOption().series.some(s=>/-tail$/.test(s.id)&&s.lineStyle.type==="dashed"&&s.data.length>1)""")
+                    gap_page.wait_for_function("()=>document.querySelector('.rv7-echarts .rv7-gap-pill')",timeout=10000)
+                    pill=gap_page.locator(".rv7-echarts .rv7-gap-pill").first
+                    assert "обрив зв’язку" in pill.inner_text() and re.search(r"\d\d:\d\d–\d\d:\d\d",pill.inner_text())
+                    box,chart_box=pill.bounding_box(),gap_page.locator(".rv7-echarts").bounding_box()
+                    assert chart_box["x"]<=box["x"] and box["x"]+box["width"]<=chart_box["x"]+chart_box["width"]+1 and chart_box["y"]<=box["y"]<chart_box["y"]+60,(box,chart_box)
                     gap_page.locator(".rv7-chart-card").screenshot(path=str(OUT/"minute_gap_caption.png"))
                     print("RAKURS_OVERVIEW_SHORT_GAP_CAPTION_AND_PRELIMINARY_TAIL=PASS")
                 finally:
@@ -2478,6 +2483,8 @@ def run():
                 assert page.locator(".nav > :first-child").text_content()=="МОНІТОРИНГ"
                 section=counters_section(page)
                 section.locator(".rakurs-energy-coverage").wait_for()
+                assert page.locator(".overview-counter-summary-row").count()==1 and page.locator(".overview-method-row").count()==1
+                assert "Підсумок і контроль за лічильниками" in page.locator(".overview-counter-summary-row > summary").text_content()
                 slider=page.locator(".rv7-time-control input[type=range]");slider.fill("0")
                 page.wait_for_function("""()=>{const label=document.querySelector('.rv7-status-date')?.textContent||'';const d=label.match(/(\\d{2})\\.(\\d{2})\\.(\\d{4})/);return d&&document.querySelector('.rakurs-energy-section input[type=date]')?.value===d[3]+'-'+d[2]+'-'+d[1];}""")
                 page.get_by_role("button",name="Останній запис",exact=True).click()
