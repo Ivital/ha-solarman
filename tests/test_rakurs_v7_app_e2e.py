@@ -1954,6 +1954,9 @@ def run():
                         bar=grid_report.locator(".overview-grid-distribution")
                         assert bar.count()==1 and "Невідомо" in bar.get_attribute("aria-label")
                         assert bar.locator("span").evaluate_all("els=>els.every(e=>Number(e.style.flexGrow)>0)")
+                        link=grid_report.locator("a[data-connection-events]")
+                        assert link.count()==1 and link.inner_text()=="Події зв’язку →"
+                        assert re.fullmatch(r"#/events\?day=\d{4}-\d{2}-\d{2}&channels=1",link.get_attribute("href")),link.get_attribute("href")
                         grid_report.locator("summary").click()
                         compare.locator("summary").click()
 
@@ -2377,6 +2380,12 @@ def run():
                 assert cancel_page.locator("body").get_attribute("data-route")=="events"
                 cancel_context.close()
                 print("RAKURS_V166_OBSOLETE_ROUTE_READ_ABORT=PASS")
+                page.goto(base+"/#/events?day=2026-11-25&channels=1",wait_until="load")
+                page.locator(".channel-journal[open]").wait_for(timeout=20000)
+                page.locator(".channel-incident").first.wait_for(timeout=20000)
+                assert page.locator(".channel-journal input[type=date]").input_value()=="2026-11-25"
+                assert "Архів за 2026-11-25" in page.locator(".channel-detail").inner_text()
+                print("RAKURS_OVERVIEW_CONNECTION_EVENTS_DEEP_LINK=PASS")
                 # Same commissioned pair on the parallel route, not independent latest.
                 page.goto(base+"/#/parallel",wait_until="load")
                 page.locator(".pair-live-balance").wait_for(timeout=20000)
