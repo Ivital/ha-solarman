@@ -902,6 +902,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const diagnosticsHost=overviewBalance?energyDiagnosticsHost:null;
   const countersGroup=diagnosticsHost?element("div","overview-counters-diagnostics"):null;
   if(countersGroup)diagnosticsHost.appendChild(countersGroup);
+  let counterSummaryRow=null;
   if(overviewBalance){
     // One section, two methods: power balance (with generator) or accumulated counters (without).
     const methodKey="rakurs.overview.energy-method",buttons=[];
@@ -928,6 +929,12 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     read.type="button";
     diagnostic.append(read,detail);
     if(diagnosticsHost)diagnosticsHost.appendChild(diagnostic);else host.insertBefore(diagnostic,body);
+    if(diagnosticsHost){
+      const methodRow=element("details","overview-method-row rv7-eng-row");
+      methodRow.appendChild(engineeringRow(element("summary",""),"Методика розрахунку","Інтегрування потужності, інтерполяція до 120 с, правила покриття"));
+      add(methodRow,element("p","subtle","Енергобаланс за потужністю: інтегрування потужності зі спільним покриттям, включно з генератором. Допустима лінійна інтерполяція між вимірами до 120 с. 100% розрахункового покриття не означає безперервності первинного архіву. Мережа — сума нативних гілок. Майбутній час не входить до знаменника; нові виміри після межі готового архіву не враховані. Не підсумовувати з окремим профілем лічильників. Фізичну межу і знак CT ще не підтверджено; нев’язка не є виміряними втратами."),element("p","subtle","Профіль за накопичувальними лічильниками обох Deye, без генератора. Нев’язка не є прямим виміром втрат. Показник обчислено лише для спільних повних інтервалів. Межі можуть бути оцінені; неповні періоди не масштабуються. Профіль не визначає джерело заряджання АКБ."));
+      diagnosticsHost.appendChild(methodRow);
+    }
     let readRevision=0,diagnosticSelection="";
     const reset=()=>{diagnosticSelection=periodSelect.value+":"+date.value;readRevision++;read.disabled=periodSelect.value!=="day";detail.replaceChildren(element("p","subtle",read.disabled?"Виберіть добу.":"Покази двох інверторів окремо. Системні підсумки ще не переключено."));};
     const num=v=>v==null?"—":window.RakursV7Model.uiMetric(Number(v),"кВт·год");
@@ -1190,7 +1197,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     refreshBoundaryDiagnostic();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return;
     body.replaceChildren(element("p","subtle","Читання енергетичних лічильників…"));
-    countersGroup?.replaceChildren();
+    countersGroup?.replaceChildren();counterSummaryRow=null;
     if(overviewBalance)refreshOverviewBalance(mode,value,token);
     const scope=state.route==="trends"&&["native_branch_sum","master_external_ct"].includes(state.trendHistoryScope)?state.trendHistoryScope:null;
     if(scope){
@@ -1336,6 +1343,18 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     openPower.onclick=()=>{const b=buckets[selected];if(!b)return;if(mode==="year"){periodSelect.value="month";date.value=b.local_key;refresh();return;}if(setRange(Date.parse(b.start),Date.parse(b.end)-1)){sharedCursor(null);if(state.route==="overview")render();else location.hash="#/overview";}};
     if(measured.length)body.appendChild(openPower);
     const shares=proportions(buckets);
+    if(isOverview&&countersGroup){
+      // Engineering row: control summary of the counters method (the same figures as the counters pane).
+      const sm=A.energySummary(buckets),row=element("details","overview-counter-summary-row rv7-eng-row");
+      let hint="Для відсоткового контролю потрібне спільне повне покриття";
+      if(sm.covered){
+        const inc=A.energyMetrics.filter(m=>m[3]===1).reduce((v,[k])=>v+sm.totals[k],0),out=A.energyMetrics.filter(m=>m[3]===-1).reduce((v,[k])=>v+sm.totals[k],0);
+        hint="Надходження "+fmt(inc)+" · використання "+fmt(out)+" · небаланс "+fmt(inc-out)+(inc>0?" ("+pretty(100*(inc-out)/inc,2)+" %)":"");
+      }
+      row.appendChild(engineeringRow(element("summary",""),"Підсумок і контроль за лічильниками",hint));
+      const copy=shares.cloneNode(true);copy.querySelector("h3")?.remove();copy.querySelector("details.overview-energy-method-note")?.remove();
+      row.appendChild(copy);counterSummaryRow=row;
+    }
     if(isOverview){
       const control=element("div","overview-counter-control");
       shares.querySelector("h3")?.remove();control.appendChild(shares);
@@ -1408,7 +1427,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       wrap.addEventListener("fullscreenchange",()=>requestAnimationFrame(revealRecord));
     }
     showTable.appendChild(wrap);
-    if(countersGroup)countersGroup.replaceChildren(showTable,qualityDetails);
+    if(countersGroup)countersGroup.replaceChildren(...[counterSummaryRow,showTable,qualityDetails].filter(Boolean));
     else{body.appendChild(showTable);if(isOverview)body.appendChild(qualityDetails);}
   }
   for(const control of [periodSelect,date,compare])control.addEventListener("change",()=>{if(control!==compare){operatorInterval=null;if(isOverview)window.RakursV7?.highlightEnergyInterval(main.querySelector(".v7-host"),null);}stopLazy();refresh();});
