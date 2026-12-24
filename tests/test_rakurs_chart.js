@@ -52,3 +52,18 @@ assert.equal(A.lagLabel(point(t,0),t2)," · −<1 с");
 assert.equal(A.lagLabel(point(t,0),cursor)," · −90 с");
 assert.equal(A.lagLabel(point(t,0),t),"");
 console.log("RAKURS_CURSOR_CAUSAL_MICROSECOND_BOUNDARY=PASS");
+{
+ // Preliminary tail: only the last two minutes of a one-minute series are split off and drawn dashed.
+ const base=A.micros("2026-12-24T00:00:00.000000Z"),min=60000000;
+ const stamp=n=>new Date(Date.parse("2026-12-24T00:00:00.000Z")+n*60000).toISOString().replace("Z","000Z");
+ const minutes=Array.from({length:6},(_,n)=>point(stamp(n),n));
+ const split=A.lineData(minutes,base,"pv1",300000000,300000000,3*min);
+ assert.deepEqual(split.data.map(p=>p[0]),[0,min,2*min]);
+ assert.deepEqual(split.tail.map(p=>p[0]),[2*min,3*min,4*min,5*min],"the tail starts at the last solid point so the line stays connected");
+ // A five-minute grid is never split, and an absent threshold keeps the old behaviour.
+ const coarse=Array.from({length:6},(_,n)=>point(stamp(n*5),n));
+ assert.equal(A.lineData(coarse,base,"pv1",300000000,300000000,20*min).tail.length,0);
+ assert.equal(A.lineData(minutes,base,"pv1",300000000,300000000).tail.length,0);
+ assert.equal(A.lineData(minutes,base,"pv1",300000000,300000000,0).tail.length,0,"a window that starts inside the tail has nothing to split");
+ console.log("RAKURS_CHART_PRELIMINARY_TAIL=PASS");
+}

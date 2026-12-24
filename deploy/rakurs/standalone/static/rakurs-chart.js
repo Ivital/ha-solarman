@@ -44,7 +44,7 @@
  }
  // bridgeUs>0 returns dashed connector segments across runs of missing points
  // that are at most that wide; the measured line itself still breaks there.
- function lineData(points,origin,id,maxGapUs=null,bridgeUs=0){
+ function lineData(points,origin,id,maxGapUs=null,bridgeUs=0,tailFromUs=null){
   const input=points.map(p=>({x:micros(p.timestamp)-origin,y:displayNumber(p,id)})).filter(p=>Number.isFinite(p.x)).sort((a,b)=>a.x-b.x);
   const intervals=input.slice(1).map((p,i)=>p.x-input[i].x).filter(n=>n>0).sort((a,b)=>a-b);
   const cadence=intervals.length?intervals[Math.floor((intervals.length-1)/2)]:0;
@@ -65,7 +65,14 @@
     last=i;
    }
   }
-  return {data,isolated,bridges};
+  // Preliminary tail: on a minute grid the last two minutes can still be completed by late decoder writes, so they are
+  // drawn dashed and as a separate series. Coarser grids are not split.
+  let tail=[];
+  if(tailFromUs!==null&&cadence>0&&cadence<=90000000){
+   const k=data.findIndex(d=>d[0]>=tailFromUs);
+   if(k>0&&k<data.length){tail=data.slice(k-1);data.length=k;}
+  }
+  return {data,isolated,bridges,tail};
  }
  // Compute tick spacing for the visible zoom window, not the original
  // full archive. Keep local calendar dates across midnight and DST.
@@ -153,12 +160,13 @@
    const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
    const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:axisGrid}},axisTick:{show:false},axisLabel:{show,color:ink,formatter:label,hideOverlap:true,fontSize},splitLine:{show:true,lineStyle:{color:axisGrid,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
    const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:ink,fontSize},axisLabel:{color:ink,fontSize,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:axisGrid,type:"dashed",opacity:.58}}});
-   const lines=[],markers=[],isolated=[],bridged=[];
+   const lines=[],markers=[],isolated=[],bridged=[],tails=[];
    for(const l of present){
     const i=l.id==="soc"&&hasPower?1:0,xi=combined?0:i,clr=resolve(l.color);
-    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.id!==l.id){prepared={origin,id:l.id,...lineData(l.points,origin,l.id,l.paired?25000000:l.common?300000000:null,l.common?300000000:0),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
-    const {data,isolated:single,bridges:gaps}=prepared;
+    let prepared=pointCache.get(l.points);if(!prepared||prepared.origin!==origin||prepared.last!==last||prepared.id!==l.id){prepared={origin,last,id:l.id,...lineData(l.points,origin,l.id,l.paired?25000000:l.common?300000000:null,l.common?300000000:0,l.common?last-120000000:null),byStamp:new Map(l.points.map(p=>[p.timestamp,p]))};pointCache.set(l.points,prepared);}
+    const {data,isolated:single,bridges:gaps,tail}=prepared;
     lines.push({id:l.id,name:l.label,type:"line",xAxisIndex:xi,yAxisIndex:i,data,connectNulls:false,showSymbol:false,smooth:false,animation:false,lineStyle:{color:clr,width:l.id==="soc"?2:2.4,type:l.id==="soc"?"dashed":"solid"},itemStyle:{color:clr},emphasis:{disabled:true},...(l.id==="pv1"||l.id==="pv2"?{areaStyle:{color:new root.echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:clr+"25"},{offset:1,color:clr+"00"}])}}:{})});
+    if(tail?.length>1){tails.push({id:l.id+"-tail",type:"line",xAxisIndex:xi,yAxisIndex:i,data:tail,connectNulls:false,showSymbol:false,smooth:false,animation:false,silent:true,tooltip:{show:false},lineStyle:{color:clr,width:l.id==="soc"?2:2.4,type:"dashed",opacity:.85},itemStyle:{color:clr},emphasis:{disabled:true},z:2});}
     if(gaps?.length)bridged.push({id:l.id+"-bridge",type:"line",xAxisIndex:xi,yAxisIndex:i,data:gaps.flatMap((g,k)=>k?[[(gaps[k-1][1][0]+g[0][0])/2,null],...g]:g),connectNulls:false,showSymbol:false,smooth:false,animation:false,silent:true,tooltip:{show:false},lineStyle:{color:clr,width:1.6,type:l.id==="soc"?"dotted":"dashed",opacity:.8},itemStyle:{color:clr},emphasis:{disabled:true},z:1});
     if(single.length)isolated.push({id:l.id+"-isolated",type:"scatter",xAxisIndex:xi,yAxisIndex:i,data:single,symbolSize:5,itemStyle:{color:clr},silent:true,tooltip:{show:false}});
     const point=prepared.byStamp.get(selected),v=displayNumber(point,l.id);
@@ -178,32 +186,40 @@
    const calendarSeries=grids.map((_,i)=>({id:"calendar-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markLine:{silent:true,symbol:"none",label:{show:false},lineStyle:{color:muted,width:1,type:"solid",opacity:.6},data:midnight}}));
    // Missing stretches are named on the chart: they are lost evidence (link or polling outage), not zero power.
    const gapClock=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
-   const gapAreas=[],gapRef=present.find(l=>l.id!=="soc")||present[0];
+   const gapAreas=[],gapSpans=[],gapRef=present.find(l=>l.id!=="soc")||present[0];
    if(gapRef){
-    const gapLimit=Math.max(gapRef.paired?25000000:gapRef.common?300000000:1200000000,120000000);
     const known=gapRef.points.map(p=>({x:micros(p.timestamp)-origin,y:displayNumber(p,gapRef.id)})).filter(p=>Number.isFinite(p.x)&&p.y!==null).sort((a,b)=>a.x-b.x);
+    // A common series is named a gap as soon as it misses at least two grid steps; on the minute grid that is any outage of
+    // three minutes or more (the old fixed five minutes hid a three-minute link loss behind a thin dashed bridge).
+    const steps=known.slice(1).map((p,i)=>p.x-known[i].x).filter(n=>n>0).sort((a,b)=>a-b),cadence=steps.length?steps[Math.floor((steps.length-1)/2)]:0;
+    const gapLimit=Math.max(gapRef.paired?25000000:gapRef.common?(cadence>0&&cadence<=90000000?120000000:300000000):1200000000,120000000);
     for(let i=1;i<known.length&&gapAreas.length<24;i++){
      const a=known[i-1].x,b=known[i].x;
      if(b-a<=gapLimit)continue;
-     const text=gapClock.format(new Date((origin+a)/1000))+"–"+gapClock.format(new Date((origin+b)/1000))+" · обрив зв’язку";
+     const span=gapClock.format(new Date((origin+a)/1000))+"–"+gapClock.format(new Date((origin+b)/1000)),text=span+" · обрив зв’язку";
+     gapSpans.push({a,b,span});
      gapAreas.push([{xAxis:a,label:{show:(b-a)/last>=.05,position:"insideTop",color:muted,fontSize:11,formatter:()=>text}},{xAxis:b}]);
     }
    }
    host.dataset.gapCount=String(gapAreas.length);
+   host.dataset.tailCount=String(tails.length);
+   // Narrow bands cannot hold a readable label: the same intervals go to the tooltip and to a caption under the chart.
+   host.dataset.gapList=gapSpans.map(g=>g.span).join("; ");
    const gapSeries=grids.map((_,i)=>({id:"gaps-"+i,type:"line",xAxisIndex:i,yAxisIndex:i,data:[],silent:true,tooltip:{show:false},markArea:{silent:true,itemStyle:{color:"rgba(220,38,38,.07)",borderColor:"rgba(220,38,38,.35)",borderType:"dashed",borderWidth:1},data:gapAreas}}));
    const fmt=(value,id)=>value===null?"—":M?.uiMetric(value,id==="soc"?"%":"кВт")??String(value);
    const tooltip=(params)=>{
     const raw=Array.isArray(params)?params[0]?.axisValue:params?.axisValue;
     const idx=nearest(coords,Number(raw));if(idx<0)return "";
     const stamp=timestamps[idx];
-    return [(stamp===host.dataset.selected?"Вибраний час · ":"Наведення · ")+timeText(stamp),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
+    const inGap=gapSpans.find(g=>Number(raw)>=g.a&&Number(raw)<=g.b);
+    return [(stamp===host.dataset.selected?"Вибраний час · ":"Наведення · ")+timeText(stamp),...(inGap?["Обрив зв’язку · "+inGap.span]:[]),...present.map(l=>{const p=(l.common||l.paired)?M?.historyPoint(l,stamp,priorPoint):priorPoint(l.points,stamp),v=displayNumber(p,l.id);return l.label+"  "+fmt(v,l.id)+(v===null?"":(l.paired||l.common)?"":lagLabel(p,stamp));})].join("\n");
    };
    const axes=grids.map((_,i)=>axis(i,i===grids.length-1));
    const layout={key,combined,timestamps:[...timestamps],theme:[ink,muted,border,bg,accent,axisGrid].join("|"),small,lines:present.map(l=>({id:l.id,color:l.color,points:l.points}))};
    const cursorOnly=lastLayout&&layout.combined===lastLayout.combined&&layout.key===lastLayout.key&&layout.timestamps.length===lastLayout.timestamps.length&&layout.timestamps.every((t,i)=>t===lastLayout.timestamps[i])&&layout.theme===lastLayout.theme&&layout.small===lastLayout.small&&layout.lines.length===lastLayout.lines.length&&layout.lines.every((l,i)=>l.id===lastLayout.lines[i].id&&l.color===lastLayout.lines[i].color&&l.points===lastLayout.lines[i].points);
    if(cursorOnly){chart.setOption({series:[...markers,...cursorSeries]},{notMerge:false,lazyUpdate:false});}
    else{
-   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1||hasSoc&&!hasPower)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...bridged,...isolated,...markers,...cursorSeries,...calendarSeries,...gapSeries],graphic:!hasPower&&!hasSoc?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
+   chart.setOption({animation:false,backgroundColor:"transparent",textStyle:{fontFamily:"Inter, system-ui, sans-serif",color:ink},grid:grids,xAxis:axes,yAxis:combined?[yAxis(0,false),yAxis(1,true)]:grids.map((_,i)=>yAxis(i,i===1||hasSoc&&!hasPower)),axisPointer:{link:[{xAxisIndex:"all"}],lineStyle:{color:muted,width:1,type:"dashed"}},tooltip:{trigger:"axis",renderMode:"richText",confine:true,axisPointer:{type:"line",snap:false},formatter:tooltip,backgroundColor:bg,borderColor:border,textStyle:{color:ink,fontSize:12},padding:10},dataZoom:[{type:"inside",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",zoomOnMouseWheel:"ctrl",moveOnMouseMove:true,preventDefaultMouseMove:false,...(zoom||{start:0,end:100})},{type:"slider",xAxisIndex:grids.map((_,i)=>i),filterMode:"none",height:19,bottom:13,showDetail:false,brushSelect:false,backgroundColor:bg,borderColor:border,fillerColor:accent+"20",handleStyle:{color:accent},textStyle:{color:muted},...(zoom||{start:0,end:100})}],series:[...lines,...bridged,...tails,...isolated,...markers,...cursorSeries,...calendarSeries,...gapSeries],graphic:!hasPower&&!hasSoc?[{type:"text",left:"center",top:"18%",style:{text:"Оберіть показники потужності",fill:muted,fontSize:12}}]:[]},{notMerge:true,lazyUpdate:false});
    }
    lastLayout=layout;
    host.dataset.engine="echarts";host.dataset.selected=selected||"";host.dataset.powerSeries=String(lines.filter(l=>l.id!=="soc").length);host.dataset.socLayout=hasSoc&&!hasPower?"only":combined?"overlay":"separate";host.dataset.energyInterval=energyInterval?(intervalArea().length?"visible":"outside"):"";

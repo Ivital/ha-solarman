@@ -905,6 +905,10 @@
   }
   const historyNote=h("p","rv7-note","Час за Києвом · SOC — Deye №1");
   card.appendChild(historyNote);
+  // `.rv7-note` is display:none on purpose; these two lines are the visible part: grid fallback warning, preliminary tail, link gaps.
+  const historyGridWarn=h("p","rv7-gap-note rv7-grid-warn");historyGridWarn.hidden=true;
+  const historyGaps=h("p","rv7-gap-note");historyGaps.hidden=true;
+  card.append(historyGridWarn,historyGaps);
   container.appendChild(card);
   let series=[],revision=0,explicitSelection=!!config.sharedCursor||hasRange&&endTime!==latest,timer=null,availableTimes=[];
   if(config.sharedCursor)chosenTime=config.sharedCursor;
@@ -951,7 +955,7 @@
    intervalInfo.textContent=scope.energyInterval?"Вибраний інтервал енергії: "+M.uiTime(new Date(scope.energyInterval.start).toISOString())+" — "+M.uiTime(new Date(scope.energyInterval.end).toISOString())+(visible?"":" · поза доступною ділянкою графіка або немає вимірювань"):"";
    return visible;
   };
-  function disposeChart(){chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;chartTools?.remove();chartTools=null;}
+  function disposeChart(){historyGaps.hidden=true;chartAdapter?.dispose();chartAdapter=null;chartHost=null;zoomReset?.remove();zoomReset=null;chartTools?.remove();chartTools=null;}
   function renderInteractive(present,timestamps){
    if(!root.RakursChart||!root.echarts)return false;
    chartbox.querySelector(".rv7-chart-status")?.remove();
@@ -987,6 +991,10 @@
     }
     chartHost.classList.toggle("has-soc",present.some(l=>l.id==="soc")&&present.some(l=>l.id!=="soc")&&!overlaySoc);
     chartAdapter.update(present,timestamps,chosenTime);
+    {const list=chartHost.dataset.gapList||"",tail=Number(chartHost.dataset.tailCount||0)>0,parts=[];
+     if(tail)parts.push("Пунктир у кінці ліній — попередні значення останніх 2 хв: пізні записи ще можуть їх уточнити");
+     if(list)parts.push("Прогалини зв’язку (на графіку рожеві): "+list);
+     historyGaps.hidden=!parts.length;historyGaps.textContent=parts.join(" · ");}
     if(scope.energyInterval)scope.highlightInterval(scope.energyInterval);
     return true;
    }catch(error){
@@ -1337,6 +1345,8 @@
    historyNote.dataset.historyMode=usePaired?"physical_batch_v1":hasRange?"common_bucket_mean":"independent_archive";
    historyNote.textContent="Час за Києвом · SOC та генератор — Deye №1"+(hasRange&&!usePaired?" · крок "+(historyGrid==="utc1"?"1 хв":historyGrid==="utc5-fallback"?"5 хв (хвилинний архів недоступний)":"5 хв"):"");
    historyNote.dataset.historyGrid=historyGrid;
+   historyGridWarn.hidden=historyGrid!=="utc5-fallback"||!hasRange||usePaired;
+   historyGridWarn.textContent=historyGridWarn.hidden?"":"Хвилинний архів тимчасово недоступний — показано крок 5 хв.";
    failedHistoryRequests=failures;
    historyError.textContent=failedHistoryRequests ?
     "Не вдалося прочитати частину архіву ("+failedHistoryRequests+"). Повторіть запит.":"";

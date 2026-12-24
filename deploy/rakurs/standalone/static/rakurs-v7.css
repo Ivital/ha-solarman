@@ -1979,3 +1979,7 @@ body[data-route=overview] :is(.overview-energy-diagnostics,.overview-counters-di
 body[data-route=overview] .rv7-engineering-section>.rv7-engineer{grid-template-columns:minmax(0,1fr)}
 /* The energy-section chip style above must not hide which method is selected */
 body[data-route=overview] .rakurs-energy-section .overview-energy-switch .rv7-range[aria-pressed=true]{background:var(--v7-accent-bg);color:var(--v7-primary);border-color:var(--v7-primary);font-weight:700}
+/* Visible captions under the power chart (the older .rv7-note stays hidden) */
+body[data-route=overview] .rv7-gap-note{font-size:11px;color:var(--v7-muted);padding:6px 15px;margin:0;border-top:1px solid var(--v7-line);overflow-wrap:anywhere}
+body[data-route=overview] .rv7-gap-note[hidden]{display:none}
+body[data-route=overview] .rv7-grid-warn{color:#b45309;font-weight:600}

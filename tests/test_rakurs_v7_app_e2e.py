@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import socket
 import threading
 from datetime import datetime, timedelta, timezone
@@ -1078,6 +1079,8 @@ class Handler(BaseHTTPRequestHandler):
                 finish=min(end,boundary)
                 seconds=(finish-t).total_seconds()
                 missing=scenario in {"empty","dense","d2-down","both-down","twin-down"}
+                if minute and getattr(self.server,"minute_gap",False) and "2026-11-24T18:10:00"<=utc(t)<"2026-11-24T18:13:00":
+                    missing=True
                 values={"pv":10.53,"load":13.216,"battery":-2.685,"grid":(-1.25,0,2.5)[len(buckets)%3]}
                 buckets.append({"start":utc(t),"end":utc(finish),
                     "state":"missing" if missing else "full",
@@ -1820,7 +1823,7 @@ def run():
                     assert spans[0][0]=="2026-11-24T00:16:18.000Z" and spans[-1][1]=="2026-11-25T00:16:18.000Z",spans
                     assert all(spans[i][1]==spans[i+1][0] for i in range(3)),spans
                     assert all((datetime.fromisoformat(b.replace("Z","+00:00"))-datetime.fromisoformat(a.replace("Z","+00:00"))).total_seconds()<=6*3600+60 for a,b in spans),spans
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id)).map(s=>{const t=o.series.find(x=>x.id===s.id+"-tail");return {data:t?s.data.concat(t.data.slice(1)):s.data};});return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.evaluate("""()=>JSON.parse(localStorage.getItem(\'rakurs.overview.preferences\')).seriesVersion===4""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     print("RAKURS_V104_LEGACY_GRID_VISIBILITY_MIGRATION=PASS")
@@ -1849,10 +1852,33 @@ def run():
                     # Chunks are fetched in parallel, so their arrival order is not fixed: compare against the earliest start.
                     assert common[-1]["start"]==min(q["start"] for q in common) and all(q["end"]<=common[-1]["end"] for q in common),common
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','soc'].includes(s.id));return lines.length>=3&&lines.every(s=>s.data.length>200&&s.data.length<400&&s.data.some(p=>p[1]!==null));}""")
+                    assert page.locator(".rv7-grid-warn").is_visible() and "крок 5 хв" in page.locator(".rv7-grid-warn").inner_text()
                     print("RAKURS_OVERVIEW_MINUTE_GRID_FALLBACK_TO_FIVE_MINUTES=PASS")
                 finally:
                     server.minute_grid_down=False
                     fallback.close()
+                # A three-minute outage on the minute grid is named (caption + band) and the last two minutes are a dashed tail.
+                server.minute_gap=True
+                gap_context=browser.new_context(viewport={"width":1366,"height":768})
+                try:
+                    gap_page=gap_context.new_page()
+                    gap_page.add_init_script("""localStorage.setItem(\'rakurs.overview.preferences\',JSON.stringify({series:[\'pv1\',\'pv2\',\'load\',\'soc\'],seriesVersion:2}));""")
+                    gap_page.goto(base+"/",wait_until="load")
+                    wait_rendered(gap_page)
+                    gap_page.wait_for_function("()=>document.querySelector('.rv7-echarts')?.dataset.gapCount>='1'",timeout=20000)
+                    caption=gap_page.locator(".rv7-gap-note:not(.rv7-grid-warn)")
+                    assert caption.is_visible()
+                    assert gap_page.locator(".rv7-grid-warn").is_hidden(),"no fallback warning while the minute grid works"
+                    text=caption.inner_text()
+                    assert "Прогалини зв’язку" in text and re.search(r"\d\d:\d\d–\d\d:\d\d",text),text
+                    assert "Пунктир у кінці ліній" in text,text
+                    assert gap_page.locator(".rv7-echarts").get_attribute("data-tail-count")!="0"
+                    assert gap_page.evaluate("""()=>echarts.getInstanceByDom(document.querySelector(".rv7-echarts")).getOption().series.some(s=>/-tail$/.test(s.id)&&s.lineStyle.type==="dashed"&&s.data.length>1)""")
+                    gap_page.locator(".rv7-chart-card").screenshot(path=str(OUT/"minute_gap_caption.png"))
+                    print("RAKURS_OVERVIEW_SHORT_GAP_CAPTION_AND_PRELIMINARY_TAIL=PASS")
+                finally:
+                    server.minute_gap=False
+                    gap_context.close()
                 for width, height, theme in [(360, 780, "light"), (390, 844, "light"),
                                              (412, 915, "dark"), (430, 932, "light"), (768, 1024, "light"),
                                              (1366, 768, "dark"), (1920, 1080, "light")]:
@@ -1965,7 +1991,7 @@ def run():
                     assert any(q["end"]==["2026-11-25T00:16:18.000Z"] for q in common),common
                     assert not raw,raw
                     assert all(q["method"]==["aligned-v1"] for q in common)
-                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id));return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
+                    assert page.locator(".rv7-echarts").evaluate("""el=>{const o=echarts.getInstanceByDom(el).getOption(),lines=o.series.filter(s=>['pv1','pv2','load','battery','grid','soc'].includes(s.id)).map(s=>{const t=o.series.find(x=>x.id===s.id+"-tail");return {data:t?s.data.concat(t.data.slice(1)):s.data};});return lines.length===6&&lines.every(s=>s.data.length===1441)&&lines.every(s=>s.data.map(p=>p[0]).join(',')===lines[0].data.map(p=>p[0]).join(','));}""")
                     assert page.locator(".rv7-echarts").evaluate("""el=>{const s=echarts.getInstanceByDom(el).getOption().series.find(s=>s.id===\'grid\');return s&&[-1.25,0,2.5].every(v=>s.data.some(p=>p[1]===v));}""")
                     assert page.locator(".rv7-series-button[data-series=grid]").get_attribute("aria-pressed")=="true"
                     assert page.locator(".rv7-series-button[data-series=battery]").get_attribute("aria-pressed")=="true"
