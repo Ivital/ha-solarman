@@ -1683,7 +1683,7 @@
    diagramCard.appendChild(foot);
    const diagLinks=h("nav","rv7-diagnostic-links");diagLinks.setAttribute("aria-label","Детальна діагностика обладнання");
    diagLinks.appendChild(h("span","rv7-diagnostic-label","Деталі:"));
-   for(const [route,label] of [["grid","Доступність мережі"],["battery","Автономність АКБ"],["load","Пікове навантаження"],["parallel","Стан інверторів"]]){
+   for(const [route,label] of [["grid","Доступність мережі"],["load","Пікове навантаження"],["parallel","Стан інверторів"]]){
     const link=h("a","rv7-link",label);link.href="#/"+route;diagLinks.appendChild(link);
    }
    // One balance card: the instant frame and the selected-period energy balance
