@@ -288,6 +288,7 @@ if __name__ == '__main__':
             page.locator("#rv7-engineering > summary").click()
             assert page.locator(".rv7-engineer").is_visible()
             assert page.locator(".rv7-engineer tbody tr").count() == 5
+            page.locator(".rv7-engineer-sources > summary").click()
             assert "Спільний вузол" in page.locator(".rv7-engineer").inner_text() or \
                    "Відмінні звіти" in page.locator(".rv7-engineer").inner_text()
             assert page.locator(".rv7-engineer a[href='#/registers']").count() == 1

@@ -47,6 +47,12 @@ let analysisRange=null, overviewRange=null, archiveFocus=null,energyProfileObser
 const productCharts=()=>window.RakursProductCharts;
 function sharedCursor(stamp){productCharts()?.select(stamp);}
 function sharedDay(fallback){const r=analysisRange||overviewRange;const t=productCharts()?.getCursor();return localValue(new Date(t||r?.end||fallback)).slice(0,10);}
+function engineeringRow(summary,title,hint,note,tone){
+  summary.replaceChildren();const b=document.createElement("b");b.className="rv7-eng-title";b.textContent=title;
+  const h=document.createElement("span");h.className="rv7-eng-hint";h.textContent=hint||"";
+  const st=document.createElement("span");st.className="rv7-eng-state";if(note)st.dataset.note=note;if(tone)st.dataset.tone=tone;
+  summary.append(b,h,st);return summary;
+}
 function chooseDay(date){if(!/^\d{4}-\d\d-\d\d$/.test(date))return;const next=new Date(date+"T12:00:00Z");next.setUTCDate(next.getUTCDate()+1);const start=+parseKyiv(date+"T00:00",false),end=+parseKyiv(next.toISOString().slice(0,10)+"T00:00",false)-1;if(setRange(start,end))sharedCursor(null);}
 function makeProductChart(options){return productCharts()?.create(options)||null;}
 function setRange(start,end){
@@ -495,8 +501,8 @@ function overviewModuleControls(weatherHost,energyHost){
   let raw=null;
   try{raw=JSON.parse(localStorage.getItem(key)||"null");}catch(_error){}
   let prefs=normalize(raw);
-  const settings=element("details","product-analytics overview-module-settings"),anchor=element("div","overview-modules-anchor");anchor.hidden=true;
-  settings.appendChild(element("summary","","Налаштувати блоки погоди та енергії"));
+  const settings=element("details","product-analytics overview-module-settings rv7-eng-row"),anchor=element("div","overview-modules-anchor");anchor.hidden=true;
+  settings.appendChild(engineeringRow(element("summary",""),"Блоки погоди та енергії","Порядок і видимість додаткових блоків"));
   const fields=element("div","product-analytics-controls");
   const order=settingsField(fields,"Порядок додаткових блоків",prefs.order,"select",[["weather-first","Погода, енергопрофіль"],["energy-first","Енергопрофіль, погода"]]);
   const weather=settingsField(fields,"Показувати блок погоди",prefs.weather,"checkbox");
@@ -887,8 +893,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   const periodSelect=settingsField(tools,"Період профілю енергії","day","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   const date=settingsField(tools,"Дата за Києвом",sharedDay(anchor),"date");
   const compare=settingsField(tools,"Порівняти попередній період",false,"checkbox");
-  const showTable=element("details","rakurs-energy-table");
-  const summary=element("summary","","Таблиця лічильників");
+  const showTable=element("details",state.route==="overview"?"rakurs-energy-table rv7-eng-row":"rakurs-energy-table");
+  const summary=element("summary","","Таблиця лічильників");if(state.route==="overview")engineeringRow(summary,"Таблиця лічильників","Показники, прирости й спільний приріст по Deye №1 і Deye №2","CSV");
   showTable.appendChild(summary);
   add(head,element("h2","",state.route==="overview"?"Енергія за вибраний період":"Профіль енергії"),tools);add(host,head,body);
   const overviewBalance=state.route==="overview"?element("section","rakurs-energy-shares overview-site-balance"):null;
@@ -916,8 +922,8 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
   }
   let refreshBoundaryDiagnostic=()=>{};
   if(overviewBalance){
-    const diagnostic=element("details","overview-hour-boundaries");
-    diagnostic.appendChild(element("summary","","Погодинна фіксація лічильників"));
+    const diagnostic=element("details","overview-hour-boundaries rv7-eng-row");
+    diagnostic.appendChild(engineeringRow(element("summary",""),"Погодинна фіксація лічильників","Покази двох інверторів на межах годин: прийняті й відхилені години","Перевірити записи"));
     const detail=element("div","rakurs-energy-body"),read=element("button","rv7-range","Перевірити записи");
     read.type="button";
     diagnostic.append(read,detail);
@@ -1109,7 +1115,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       const coverageState=elapsed===0?"future":covered===0?"missing":covered/elapsed>=.95?"full":"partial";
       const coverageText=element("p","subtle","Розрахункове покриття "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=coverageState;
       const coverBox=element("div","overview-v2-coverage");coverBox.dataset.coverageState=coverageState;
-      const coverTitle=element("div","overview-v2-coverage-title");add(coverTitle,element("span","","Покриття даних"),element("strong","",pct));coverTitle.dataset.coverageState=coverageState;
+      const coverTitle=element("div","overview-v2-coverage-title");add(coverTitle,element("span","",mode==="day"?"Дані за добу":mode==="month"?"Дані за місяць":"Дані за рік"),element("strong","",pct));coverTitle.dataset.coverageState=coverageState;
       add(coverBox,coverTitle,coverageText,element("small","overview-coverage-explanation","Частка минулого часу з придатними даними; без майбутніх годин."));
       // The persisted contract provides day-level durations, not an hourly
       // coverage bitmap. Show actual seconds, without manufacturing intervals.
@@ -1362,7 +1368,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
     if(isOverview){
       const affected=buckets.reduce((n,b)=>n+rawKeys.filter(([k])=>["partial","missing","reset","invalid"].includes(A.energyReading(b,k).status)&&Date.parse(b.start)<=asOf).length,0);
       qualityDetails.dataset.hasProblems=String(affected>0);
-      qualityDetails.appendChild(element("summary","","Якість даних · лічильники "+(coveragePct===null?"—":pretty(coveragePct,2)+"%")+(affected?" · "+affected+" проблемних показів":"")));
+      if(isOverview){qualityDetails.classList.add("rv7-eng-row");qualityDetails.appendChild(engineeringRow(element("summary",""),"Якість даних",(affected?affected+" проблемних показів у покритті за лічильниками":"Проблемних показів немає")+" · покриття "+(coveragePct===null?"—":pretty(coveragePct,2)+"%"),affected?"Є зауваження":"",affected?"warn":""));}else qualityDetails.appendChild(element("summary","","Якість даних · лічильники "+(coveragePct===null?"—":pretty(coveragePct,2)+"%")+(affected?" · "+affected+" проблемних показів":"")));
       const key="rakurs.overview.energy-quality.open";try{qualityDetails.open=localStorage.getItem(key)==="1";}catch(_error){}
       qualityDetails.addEventListener("toggle",()=>{try{localStorage.setItem(key,qualityDetails.open?"1":"0");}catch(_error){}});
     }

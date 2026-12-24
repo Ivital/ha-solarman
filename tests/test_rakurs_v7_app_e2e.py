@@ -1277,6 +1277,8 @@ def open_engineering(page):
     eng.scroll_into_view_if_needed()
     if eng.get_attribute("open") is None:
         eng.locator(":scope > summary").click()
+    try:eng.screenshot(path=str(OUT/f"overview_engineering_{page.viewport_size['width']}.png"))
+    except Exception:pass
     return eng
 
 

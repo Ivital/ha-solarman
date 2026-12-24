@@ -2007,3 +2007,21 @@ body[data-route=overview] .overview-hourly-legend{display:flex;flex-wrap:wrap;ga
 body[data-route=overview] .overview-hourly-legend span{display:flex;align-items:center;gap:6px}
 body[data-route=overview] .overview-hourly-legend i{display:block;width:9px;height:9px;border-radius:2px;flex:none}
 body[data-route=overview] .overview-grid-unknown-note{display:block;font-size:11px;color:var(--v7-muted)}
+
+body[data-route=overview] .rv7-engineering-section>.rv7-engineer{gap:8px}
+body[data-route=overview] .rv7-engineering-section .rv7-eng-row{margin:0;padding:0;border:1px solid var(--v7-line);border-radius:12px;background:var(--v7-card);min-width:0}
+body[data-route=overview] .rv7-engineering-section .rv7-eng-row>summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:12px 16px;cursor:pointer;list-style:none;font-size:14px;font-weight:400;color:var(--v7-ink)}
+body[data-route=overview] .rv7-engineering-section .rv7-eng-row>summary::-webkit-details-marker{display:none}
+body[data-route=overview] .rv7-engineering-section .rv7-eng-row>summary::before{content:"›";flex:none;width:12px;color:var(--v7-muted);font-weight:700;transition:transform .15s}
+body[data-route=overview] .rv7-engineering-section .rv7-eng-row[open]>summary::before{transform:rotate(90deg)}
+body[data-route=overview] .rv7-eng-title{min-width:220px;font-size:14px;font-weight:700}
+body[data-route=overview] .rv7-eng-hint{flex:1 1 280px;min-width:0;font-size:13px;color:var(--v7-muted);overflow-wrap:anywhere}
+body[data-route=overview] .rv7-eng-state{font-size:12px;font-weight:700;color:var(--v7-primary)}
+body[data-route=overview] .rv7-eng-state::before{content:"Згорнуто"}
+body[data-route=overview] .rv7-eng-row[open]>summary .rv7-eng-state::before{content:"Розгорнуто"}
+body[data-route=overview] .rv7-eng-row>summary .rv7-eng-state[data-note]::before{content:attr(data-note)}
+body[data-route=overview] .rv7-eng-state[data-tone=warn]{color:#9a3412}
+body[data-route=overview] .rv7-engineering-section .rv7-eng-row>:not(summary){margin:0 16px 14px}
+body[data-route=overview] .rv7-engineering-section>.rv7-engineer>.rv7-layout-help{order:-1;margin:0 0 4px}
+body[data-route=overview] .rv7-engineering-section .rv7-engineer-sources>.rv7-engineer-table{margin:0 8px 8px}
+body[data-route=overview] .rv7-engineering-section .rv7-engineer-sources>.rv7-engineer-nav{margin:0 8px 8px;padding:4px}
