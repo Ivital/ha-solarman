@@ -1729,6 +1729,10 @@ def run():
                     assert hourly.locator(".overview-hourly-col[data-state]").count()>=1
                     assert hourly.locator(".overview-hourly-legend i[data-series=pv]").count()==1
                     hourly.screenshot(path=str(OUT/"overview_hourly_profile.png"))
+                    forecast=balance.page.locator(".overview-forecast-plot")
+                    if forecast.count() and forecast.first.is_visible():
+                        forecast.first.scroll_into_view_if_needed();balance.page.wait_for_timeout(500)
+                        forecast.first.screenshot(path=str(OUT/"overview_forecast_plot.png"))
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
                     method.locator("summary").click()
