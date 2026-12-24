@@ -1277,6 +1277,8 @@ def open_engineering(page):
     eng.scroll_into_view_if_needed()
     if eng.get_attribute("open") is None:
         eng.locator(":scope > summary").click()
+    try:eng.screenshot(path=str(OUT/f"overview_engineering_{page.viewport_size['width']}.png"))
+    except Exception:pass
     return eng
 
 
@@ -1718,6 +1720,15 @@ def run():
                     assert balance.locator(".overview-v2-coverage-title strong").text_content()=="91,67%"
                     assert balance.locator(".overview-v2-coverage-legend [data-segment=full]").inner_text().startswith("Є дані")
                     assert balance.locator(".overview-v2-coverage-legend [data-segment=partial]").count()==0
+                    hourly=balance.locator(".overview-hourly-profile")
+                    hourly.wait_for(state="attached",timeout=15000)
+                    balance.page.wait_for_function("()=>document.querySelector('.overview-hourly-profile .overview-hourly-plot')||/недоступний/.test(document.querySelector('.overview-hourly-profile')?.textContent||'')",timeout=20000)
+                    print("RAKURS_OVERVIEW_HOURLY_PROFILE_STATE="+("plot" if hourly.locator(".overview-hourly-plot").count() else "unavailable"))
+                    assert hourly.locator(".overview-hourly-plot").count()==1,hourly.inner_text()
+                    assert hourly.locator(".overview-hourly-col").count()>=23
+                    assert hourly.locator(".overview-hourly-col[data-state]").count()>=1
+                    assert hourly.locator(".overview-hourly-legend i[data-series=pv]").count()==1
+                    hourly.screenshot(path=str(OUT/"overview_hourly_profile.png"))
                     method=balance.locator("details.overview-energy-method-note")
                     assert method.get_attribute("open") is None
                     method.locator("summary").click()
@@ -1944,6 +1955,7 @@ def run():
                         compare.get_by_role("button",name="Порівняти",exact=True).click()
                         compare.locator(".overview-forecast-compare-row").first.wait_for(timeout=15000)
                         assert "PV №1" in compare.inner_text() and "WAPE" in compare.inner_text()
+                        assert page.locator(".rv7-diagnostic-links a").count()==3 and page.locator(".rv7-diagnostic-links a",has_text="Автономність АКБ").count()==0
                         grid_report=page.locator(".overview-grid-report")
                         grid_report.locator("summary").click()
                         assert grid_report.get_by_label("Доба доступності мережі (Київ)",exact=True).count()==1

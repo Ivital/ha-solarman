@@ -796,7 +796,9 @@
   zone.appendChild(h("summary","rv7-engineering-summary","Інженерний режим"));
   const body=h("div","rv7-engineer");zone.appendChild(body);
   body.appendChild(h("p","rv7-layout-help","Джерела, відмінності показників, налаштування огляду й регістри · тільки читання"));
-  const card=h("section","rv7-engineer-sources"),box=h("div","rv7-engineer-table");
+  const card=h("details","rv7-engineer-sources rv7-eng-row"),box=h("div","rv7-engineer-table");
+  {const head=h("summary"),note=h("span","rv7-eng-state");note.dataset.note="Таблиця";
+   head.append(h("b","rv7-eng-title","Джерела показників"),h("span","rv7-eng-hint","Показники Deye №1 і Deye №2 та відмінності спільних вузлів"),note);card.appendChild(head);}
   const table=h("table"),tr=h("tr");
   for(const text of ["Показник","Deye №1","Deye №2","Статус"])
    tr.appendChild(h("th","",text));
@@ -1683,7 +1685,7 @@
    diagramCard.appendChild(foot);
    const diagLinks=h("nav","rv7-diagnostic-links");diagLinks.setAttribute("aria-label","Детальна діагностика обладнання");
    diagLinks.appendChild(h("span","rv7-diagnostic-label","Деталі:"));
-   for(const [route,label] of [["grid","Доступність мережі"],["battery","Автономність АКБ"],["load","Пікове навантаження"],["parallel","Стан інверторів"]]){
+   for(const [route,label] of [["grid","Доступність мережі"],["load","Пікове навантаження"],["parallel","Стан інверторів"]]){
     const link=h("a","rv7-link",label);link.href="#/"+route;diagLinks.appendChild(link);
    }
    // One balance card: the instant frame and the selected-period energy balance
@@ -1791,8 +1793,14 @@
    function applyOrder(){const chart=shell.querySelector(".rv7-chart-card");if(!chart)return;if(chartFirst)shell.prepend(chart);else shell.appendChild(chart);arrange.textContent=chartFirst?"Спочатку схема":"Спочатку графіки";arrange.setAttribute("aria-pressed",String(chartFirst));}
    arrange.onclick=()=>{chartFirst=!chartFirst;savePreferences();applyOrder();};statuses.appendChild(arrange);applyOrder();
    const chartCard=shell.querySelector(".rv7-chart-card");
+   function engRow(details,title,hint,note,tone){
+    const summary=h("summary"),state=h("span","rv7-eng-state");
+    if(note)state.dataset.note=note;if(tone)state.dataset.tone=tone;
+    put(summary,h("b","rv7-eng-title",title),h("span","rv7-eng-hint",hint||""),state);
+    details.classList.add("rv7-eng-row");details.appendChild(summary);return summary.children[1];
+   }
    const options=h("details","rv7-layout-settings");
-   options.appendChild(h("summary","","Налаштування огляду"));
+   engRow(options,"Налаштування огляду","Висота графіків, швидкість відтворення, картки на телефоні, порядок і видимість рядків");
    const panel=h("div","rv7-layout-options");
    const sizeLabel=h("label","","Висота графіків"),size=h("select","rv7-layout-select");
    for(const [key,label] of [["compact","Компактна"],["normal","Стандартна"],["large","Збільшена"]]){const o=h("option","",label);o.value=key;size.appendChild(o);}size.value=chartDensity;sizeLabel.appendChild(size);
@@ -1821,6 +1829,10 @@
    }
    const reset=h("button","rv7-range","Відновити розташування");reset.type="button";
    reset.onclick=()=>{kpiOrder=[...defaultKpis];hiddenKpis.clear();chartDensity="normal";playbackSpeed=1200;chartFirst=false;mobileKpis=false;phoneKpis.checked=false;scope.pausePlayback?.();size.value="normal";speed.value="1200";savePreferences();applyKpis();applyDensity();applyOrder();drawSettings();};
+   const thresholdRow=h("details","rv7-threshold-row");
+   const thresholdHint=engRow(thresholdRow,"Пороги нев’язки","");
+   const paintThresholdHint=()=>{const v=balanceReviewSettings;thresholdHint.textContent="Попередження "+M.uiNumber(v.warnPct,1)+" % · значна "+M.uiNumber(v.dangerPct,1)+" % · мінімальна "+M.uiNumber(v.floorKw,3)+" кВт";};
+   paintThresholdHint();
    const thresholdBox=h("fieldset","rv7-balance-settings");
    thresholdBox.appendChild(h("legend","","Індикація нев’язки"));
    const thresholdFields={};
@@ -1832,16 +1844,16 @@
    applyThresholds.onclick=()=>{
     const values=Object.fromEntries(Object.entries(thresholdFields).map(([key,field])=>[key,field.valueAsNumber]));
     if(Object.values(thresholdFields).some(field=>!field.checkValidity())||values.dangerPct<=values.warnPct){thresholdStatus.textContent="Перевірте пороги: значна нев’язка повинна перевищувати попередження.";return;}
-    balanceReviewSettings=M.uiBalanceSettings(values);saveBalanceSettings();paintBalance();thresholdStatus.textContent="Пороги збережено.";
+    balanceReviewSettings=M.uiBalanceSettings(values);saveBalanceSettings();paintBalance();paintThresholdHint();thresholdStatus.textContent="Пороги збережено.";
    };
    const resetThresholds=h("button","rv7-range","Відновити пороги");resetThresholds.type="button";
-   resetThresholds.onclick=()=>{balanceReviewSettings=M.uiBalanceSettings(null);for(const [key,field] of Object.entries(thresholdFields))field.value=String(balanceReviewSettings[key]);saveBalanceSettings();paintBalance();thresholdStatus.textContent="Стандартні пороги відновлено.";};
+   resetThresholds.onclick=()=>{balanceReviewSettings=M.uiBalanceSettings(null);for(const [key,field] of Object.entries(thresholdFields))field.value=String(balanceReviewSettings[key]);saveBalanceSettings();paintBalance();paintThresholdHint();thresholdStatus.textContent="Стандартні пороги відновлено.";};
    put(thresholdBox,applyThresholds,resetThresholds,thresholdStatus);
-   put(panel,settingsRows,reset,thresholdBox);options.appendChild(panel);applyDensity();drawSettings();
+   put(panel,settingsRows,reset);options.appendChild(panel);thresholdRow.appendChild(thresholdBox);applyDensity();drawSettings();
    layout.appendChild(shell);
    const engineeringNode=engineering(snap);
    scope.engineeringNode=engineeringNode;
-   engineeringNode.querySelector(".rv7-engineer").prepend(options);
+   engineeringNode.querySelector(".rv7-engineer").prepend(options,thresholdRow);
    scope.openEngineering=()=>{engineeringNode.open=true;engineeringNode.scrollIntoView?.({block:"start"});};
    const gear=h("button","rv7-range rv7-chart-gear","⚙");gear.type="button";gear.title="Налаштування графіків";gear.setAttribute("aria-label","Налаштування графіків і порогів — Інженерний режим");
    gear.onclick=()=>scope.openEngineering();
