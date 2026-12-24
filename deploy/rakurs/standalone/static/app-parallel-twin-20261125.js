@@ -625,7 +625,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         const events=Array.isArray(r.events)?r.events.filter(e=>e.kind==="voltage_loss_candidate"):[];
         const last=events.at(-1);
         if(last&&Number.isFinite(Date.parse(last.start))&&Number.isFinite(Date.parse(last.end)))gridOut.appendChild(element("p","overview-profile-description","Останній показаний кандидат зникнення напруги: "+time(last.start)+" — "+time(last.end)));
-        const link=element("a","overview-weather-link","Погодинна карта і переходи →");link.href="#/grid";gridOut.appendChild(link);
+        const link=element("a","overview-weather-link","Погодинна карта і переходи →");link.href="#/grid";gridOut.appendChild(link);const eventsLink=element("a","overview-weather-link","Події зв’язку →");eventsLink.href="#/events?day="+encodeURIComponent(day)+"&channels=1";eventsLink.dataset.connectionEvents="1";gridOut.appendChild(eventsLink);
       }catch(_error){if(current(cycle)&&owned===gridRevision)gridOut.textContent="Архів доступності тимчасово недоступний.";}
       finally{if(owned===gridRevision)gridRun.disabled=false;}
     };
@@ -1779,7 +1779,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-bba891a9b6bd8611":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-41b3f375de31f9b7":key==="parallel"?"git-aa6d718fbea9c4bb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-96db550f866d5c90":key==="trends"?"git-f6e6d917125d0e55":key==="events"?"git-6f54cd4fe5067bd5":key==="system"?"git-70242907fa7b5b26":key==="archive"?"git-561edee1e14a7deb":key==="equipment"?"git-41b3f375de31f9b7":key==="parallel"?"git-aa6d718fbea9c4bb":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

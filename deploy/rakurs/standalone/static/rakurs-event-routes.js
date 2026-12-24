@@ -248,6 +248,12 @@ function renderChannelHistory(box,cycle){
     }catch(_){if(current(cycle)&&revision===token){report=null;draw();detail.textContent="Не вдалося завантажити журнал опитувань.";}}
     finally{if(revision===token)read.disabled=false;}
   };
+  // Deep link from the overview: #/events?day=YYYY-MM-DD&channels=1 opens this journal on that Kyiv day.
+  const link=new URLSearchParams((location.hash.split("?")[1]||"")),linked=link.get("day");
+  if(link.get("channels")==="1"&&/^\d{4}-\d{2}-\d{2}$/.test(linked||"")&&linked<=day.max&&linked>="2000-01-01"){
+    day.value=linked;journal.open=true;
+    queueMicrotask(()=>{if(current(cycle)){journal.scrollIntoView?.({block:"start"});read.click();}});
+  }
   download.onclick=()=>{
     if(!report||!filtered.length)return;
     const rows=[["slot","start_utc","last_failure_utc","next_success_utc","state","attempts","reasons","first_uid","poll_id","frame_id"]];
