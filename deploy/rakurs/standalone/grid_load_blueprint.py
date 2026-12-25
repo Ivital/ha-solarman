@@ -376,8 +376,9 @@ def energy_heatmap():
                 report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",
                               physical_scope_verified=False,source_slots=[slot for slot,_ in members])
             return jsonify(serialize({"month":month,**report}))
-        except (TimeoutError,pymysql.MySQLError):
-            LOGGER.warning("Bounded counter heatmap unavailable")
+        except (TimeoutError,pymysql.MySQLError) as exc:
+            LOGGER.warning("Bounded counter heatmap unavailable: month=%s metric=%s error=%s args=%s",
+                           month,metric,type(exc).__name__,exc.args[:2])
             return jsonify({"state":"unavailable","method":ce.METHOD,"reason":"archive_read_or_budget_unavailable",
                             "cells":[],"aggregation_verified":False})
     slots={int(d["slot_no"]):d for d in devices}

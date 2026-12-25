@@ -3352,6 +3352,8 @@ def run():
                             assert "Частковий імпорт" in status.inner_text()
                             assert "Помилка" in status.inner_text()
                             assert "GHI" in status.inner_text()
+                            assert "мітки часу" in status.inner_text()
+                            assert status.locator(".weather-source-warning").count()>=1 and "немає 12 год" in status.locator(".weather-source-warning").first.inner_text()
                             status.locator("details summary").click()
                             assert "2025-01-01" in status.inner_text()
                             status.screenshot(path=str(OUT/f"weather-status-{width}-{theme}.png"))

@@ -841,7 +841,9 @@ function renderWeatherStatus(cycle,host){
       add(body,element("h3","","Останні запуски імпорту"),runs,element("p","subtle","Квитанції створюються новою версією імпортерів. Відсутність квитанції не доводить відсутність таймера. Помилка або тривалий незавершений запуск потребують перевірки адміністратором."));
       for(const [key,name] of [["nasa","NASA POWER"],["cams","CAMS ADS"]]){
         const s=data[key];if(!s?.fields?.length)continue;
-        add(body,element("h3","",name+" · "+s.rows+" / "+s.expected_hours+" год у наявному інтервалі"),element("p","subtle","Ціль: "+date(s.target_utc)+" · відсутні часові мітки: "+s.missing_hours));
+        add(body,element("h3","",name+" · мітки часу: "+s.rows+" / "+s.expected_hours),element("p","subtle","Ціль: "+date(s.target_utc)+" · відсутні часові мітки: "+s.missing_hours+" · повнота рахується окремо для кожного параметра нижче"));
+        const lacking=s.fields.filter(f=>Number(f.missing)>0);
+        if(lacking.length)add(body,element("p","weather-source-warning","Увага: "+lacking.map(f=>(labels[f.field]||f.field)+" — немає "+f.missing+" год, останній запис "+date(f.latest_utc)).join("; ")+". Це не збій відображення: дані не надійшли від джерела."));
         if(s.reliability)add(body,element("p","subtle","Придатні години (reliability > 0): "+s.reliability.usable_hours+" · нижче 1: "+s.reliability.below_one_hours));
         const table=element("table",""),head=element("thead",""),row=element("tr",""),rows=element("tbody","");
         for(const v of ["Параметр","Повнота","Пропуски","Останній запис","Ціль поля","Відставання, год"])row.appendChild(element("th","",v));head.appendChild(row);
@@ -1109,11 +1111,13 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       tile("Середня надійність CAMS",fmt(s.cams.reliability_mean,100)+" %",s.cams.reliability_below_one+" год із коефіцієнтом < 1");
       tile("CAMS − NASA",fmt(s.overlap.cams_minus_nasa_pct,1)+(s.overlap.cams_minus_nasa_pct==null?"":" %"),s.overlap.hours+" спільних годин");
       add(body,element("p","subtle","Доповнений ряд: NASA "+s.selected.source_hours.nasa+" год, CAMS "+s.selected.source_hours.cams+" год. Пріоритет NASA; GHI і безхмарне GHI завжди з одного джерела. Це модельне горизонтальне опромінення."),stats);
+      if(!s.selected.source_hours.nasa)add(body,element("p","weather-source-warning","NASA POWER не має випромінювання (GHI) за цей період: ряд складається лише з CAMS. Стан імпорту — «Погода → Стан джерел»."));
       body.appendChild(weatherArchiveCsvButton(data,"cams",mode,day));
       const b=data.buckets,now=Date.now();
       body.appendChild(weatherCalendarNote(b,now));
       for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
-        const lines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
+        const allLines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
+        const lines=allLines.some(l=>l.points.some(p=>p.value_decimal!=null))?allLines.filter(l=>l.points.some(p=>p.value_decimal!=null)):allLines;
         add(body,element("h3","",title),weatherIntervalChart("cams_"+key,title,lines,"кВт·год/м²",b,true));
       }
       const componentLines=[["bhi_wh_m2","Пряме горизонтальне"],["dhi_wh_m2","Розсіяне"],["bni_wh_m2","Пряме нормальне"]].map(([k,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(["beam","diffuse","normal"][i]),dashed:i===2,points:b.map(x=>({observed_at_utc:x.start,value_decimal:x.cams.hours===x.cams.expected_hours&&x.cams.components[k]!=null?x.cams.components[k]/1000:null}))}));
@@ -1929,7 +1933,7 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
       if(!current(cycle)||token!==rev||!box.open)return;
       const expectedSlots=metric.value==="pv1"?[1]:metric.value==="pv2"?[2]:[1,2];
       if(!["bounded_linear_counter_boundary_v1","exact_counter_windows_no_extrapolation"].includes(data.method)||data.state==="unavailable"||data.state==="sample_limit"||data.metric!==metric.value||data.counter_scope!==(expectedSlots.length===2?"branch_gross_sum":"single_branch")||data.physical_scope_verified!==false||JSON.stringify(data.source_slots)!==JSON.stringify(expectedSlots)){
-        out.replaceChildren(createEmpty("Карта недоступна","Не вдалося отримати повну контрольовану вибірку лічильників."));return;
+        out.replaceChildren(createEmpty("Карта недоступна",["unavailable","sample_limit"].includes(data?.state)?"Читання місячного архіву лічильників перервано за обмеженням часу або обсягу. Натисніть «Побудувати карту», щоб повторити, або оберіть попередній місяць.":"Не вдалося отримати повну контрольовану вибірку лічильників."));return;
       }
       const rawSummary=data.summary,allCells=data.cells,currentMonth=today.slice(0,7);
       if(!rawSummary||!Array.isArray(allCells)||allCells.length!==rawSummary.expected_hours||allCells.some(c=>!Object.hasOwn(states,c.state)||!Array.isArray(c.readings)||JSON.stringify(c.readings.map(r=>r.slot))!==JSON.stringify(expectedSlots)||(complete(c)?c.value==null||!Number.isFinite(Number(c.value))||Number(c.value)<0:c.value!=null)))throw Error("Invalid bounded heatmap");
@@ -4326,7 +4330,7 @@ async function renderGroup(groups, title, cycle) {
     for(const [key,{metric,tile}] of liveTiles)if(Object.hasOwn(INVERTER_DIAGNOSTICS,key))paintHighlight(metric,tile,catalogRecord(key,values[key]));
     identityPaint?.();draw();
   }
-  if(inverter&&[1,2].includes(inverterSlot))renderDeviceDiagnostics(main,cycle,"inverter",inverterSlot,repaintDiagnostics,()=>diagnosticData);
+  if(inverter&&[1,2].includes(inverterSlot))renderDeviceDiagnostics(catalogueHost,cycle,"inverter",inverterSlot,repaintDiagnostics,()=>diagnosticData);
   // Refresh live summaries and only the currently visible catalog page.
   // Keep historical MPPT cursor, archived cells, graphs and pagination intact.
   async function liveTick(){
