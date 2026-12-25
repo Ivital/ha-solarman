@@ -4368,6 +4368,8 @@ def run():
                         page.wait_for_function("document.fullscreenElement!==null")
                         table.locator(".overview-table-exit").click()
                         page.wait_for_function("document.fullscreenElement===null")
+                        page.set_viewport_size({"width":1440,"height":1000})
+                        table.locator(".rakurs-energy-records").screenshot(path=str(OUT/"overview_counters_table_1440.png"))
                         for w,h in [(768,1024),(390,844)]:
                             page.set_viewport_size({"width":w,"height":h})
                             for theme in ("light","dark"):
