@@ -3085,3 +3085,7 @@ body[data-route=overview] .rv7-engineering-section .overview-counter-summary-row
 body[data-route=overview] .rv7-engineering-section .rakurs-energy-table{order:7}
 body[data-route=overview] .rv7-engineering-section .overview-energy-quality{order:8}
 body[data-route=overview] .rv7-engineering-section .overview-method-row{order:9}
+/* Counters table: compact rows, numbers vertically centred and sitting under their column headings */
+body[data-route=overview] .rakurs-energy-records tbody :is(th,td),body[data-route=overview] .rakurs-energy-records tfoot :is(th,td){vertical-align:middle}
+body[data-route=overview] .rakurs-energy-records .data-table td{text-align:center;padding:6px 10px}
+body[data-route=overview] .rakurs-energy-records .energy-row-select{padding:3px 4px}

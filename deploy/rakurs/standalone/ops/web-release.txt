@@ -1,3 +1,4 @@
-base=be063ed59faac99c5650391dcaf29d1a346e2464
-static/rakurs-product-charts.js
+base=5e5ea735a2f9797879c1d606189f1f21f7817400
+static/rakurs-overview.bundle.css
+static/rakurs-v7.css
 templates/index.html
