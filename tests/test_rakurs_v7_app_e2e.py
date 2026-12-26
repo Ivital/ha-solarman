@@ -30,7 +30,7 @@ PAGE_TEMPLATES = {}
 MEASURED = "2026-11-25T00:16:18.000786Z"
 D1 = "integration_deye_1"
 D2 = "integration_deye_2"
-PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3"), *[(f"grid_l{n}_power",f"Grid L{n}") for n in (1,2,3)], *[(f"ct{n}_power",f"Internal CT{n}") for n in (1,2,3)], *[(f"external_ct{n}_power",f"External CT{n}") for n in (1,2,3)]], "load": [("load_power","Споживання"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура"), *[(f"output_l{n}_voltage",f"Вихід L{n} — напруга") for n in (1,2,3)], ("output_frequency","Вихідна частота")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
+PAGE_GROUPS = {"pv": [("pv_power","Сонячна генерація")], "battery": [("battery_soc","Заряд"),("battery_power","Потужність АКБ"),("battery_soh","SOH")], "grid": [("grid_power","Мережа"),("grid_l1_voltage","Напруга L1"),("grid_l2_voltage","Напруга L2"),("grid_l3_voltage","Напруга L3"), *[(f"grid_l{n}_power",f"Grid L{n}") for n in (1,2,3)], *[(f"ct{n}_power",f"Internal CT{n}") for n in (1,2,3)], *[(f"external_ct{n}_power",f"External CT{n}") for n in (1,2,3)]], "load": [("load_power","Споживання"), ("load_energy_today","Споживання за добу"), *[(f"load_consumption_l{n}_power",f"Load L{n}") for n in (1,2,3)]], "inverter": [("inverter_temperature","Температура"), *[(f"output_l{n}_voltage",f"Вихід L{n} — напруга") for n in (1,2,3)], ("output_frequency","Вихідна частота")], "bms_module_1":[("bms_1_min_cell_voltage","Мін. комірка"),("bms_1_max_cell_voltage","Макс. комірка"),("bms_1_voltage","Модуль 1")]}
 
 
 def reading(value, unit="кВт", stamp=MEASURED):
@@ -461,6 +461,13 @@ class Handler(BaseHTTPRequestHandler):
                          "total_losses_today":reading(0,"кВт·год",stamp),
                          **{f"output_l{n}_voltage":local(v,"В") for n,v in enumerate((231.6,233,237.9),1)}}
                 self.reply({"values":{k:v for k,v in reports.items() if k in requested}})
+            elif self.server.load_phase_fixture and requested and requested<={"load_energy_today","load_energy_total"}:
+                # Each inverter has its own energy counters; the Office value is their sum.
+                stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+                second=args.get("device",[""])[0]==D2
+                counters={"load_energy_today":17.5 if second else 12.5,"load_energy_total":1500.0 if second else 1000.0}
+                self.reply({"values":{k:dict(reading(v,"кВт·год",stamp),quality="good",register_verified=True,ingest_source="rakurs_verified_decoder")
+                                      for k,v in counters.items() if k in requested}})
             elif self.server.load_phase_fixture and requested.intersection({"load_power",*(f"load_consumption_l{n}_power" for n in (1,2,3))}):
                 stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
                 def local(value):
@@ -1592,6 +1599,18 @@ def run():
                             if page.locator("body").get_attribute("data-theme")!=theme:page.locator("#theme-toggle").click()
                             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"),(width,theme)
                             page.screenshot(path=str(OUT/f"inverter_diagnostic_{width}_{theme}.png"),full_page=True)
+                    # A12: on a low desktop window every sidebar item stays reachable by scrolling the sidebar itself.
+                    page.set_viewport_size({"width":1366,"height":480})
+                    sidebar_state=page.evaluate("""()=>{const s=document.querySelector('.sidebar');
+                        const links=[...s.querySelectorAll('a[href^="#/"]')];
+                        const out=[];
+                        for(const a of links){a.scrollIntoView({block:'nearest'});const r=a.getBoundingClientRect();
+                            out.push(r.height>0&&r.top>=-1&&r.bottom<=innerHeight+1);}
+                        return {overflow:getComputedStyle(s).overflowY,links:out.length,reachable:out.every(Boolean),
+                            page_scrolls:document.documentElement.scrollWidth<=innerWidth+2};}""")
+                    assert sidebar_state["overflow"] in ("auto","scroll") and sidebar_state["links"]>=5 and sidebar_state["reachable"] and sidebar_state["page_scrolls"],sidebar_state
+                    page.set_viewport_size({"width":1440,"height":900})
+                    print("RAKURS_AUDIT_A12_LOW_WINDOW_SIDEBAR=PASS")
                     assert not any(method=="POST" for method,path in server.calls)
                     print("RAKURS_INVERTER_DIAGNOSTIC_CATALOG_AND_SLOT=PASS")
                 finally:
@@ -2236,6 +2255,14 @@ def run():
                 assert canonical.get_attribute("data-phase-state")=="available"
                 assert abs(float(canonical.get_attribute("data-phase-total"))-1.4)<1e-9
                 assert "не доказ спільного кадру" in local_diag.inner_text()
+                counter_row=live_page.locator('.product-metric-catalog [data-signal-key=load_energy_today]')
+                assert counter_row.get_attribute("data-source-policy")=="sum_counters"
+                counter_tile=live_page.locator('.product-metric-highlight[data-source-policy="sum_counters"]')
+                counter_tile.wait_for(timeout=20000)
+                assert "30" in counter_tile.inner_text() and "Deye №1 + №2" in counter_tile.inner_text()
+                assert "Лічильники обох Deye" in live_page.locator('.product-metric-catalog [data-signal-key=load_energy_today]').inner_text()
+                assert "1 000" not in counter_tile.inner_text() and "12,5" not in counter_tile.inner_text()
+                print("RAKURS_AUDIT_A01_LOAD_COUNTERS_SUM=PASS")
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
@@ -3187,20 +3214,21 @@ def run():
                             peak=panel.get_by_role("button",name="Макс. 5-хв середнє",exact=False)
                             peak.click()
                             assert "9 кВт" in peak.inner_text()
-                            assert panel.locator(".load-phase b").all_text_contents()==["—","—","—"]
-                            assert "фази не підтверджені" in panel.inner_text()
-                            assert panel.get_by_role("button",name="Відкрити в архіві").is_disabled()
+                            assert panel.locator(".load-phase").count()==0
+                            assert "середня потужність" in panel.inner_text() and "фази не підтверджені" not in panel.inner_text()
+                            assert panel.get_by_role("button",name="Відкрити в архіві",exact=True).count()==0
                             assert panel.locator(".load-hour:enabled").count()==1
                             assert panel.locator(".load-hour").count()==168
                             panel.locator(".load-hour:enabled").click()
                             panel.get_by_role("button",name="Уся доба",exact=False).click()
-                            panel.locator(".load-phase").first.wait_for()
+                            panel.get_by_text("середня потужність").first.wait_for()
                             assert "Шкала 0–" in panel.inner_text() and "за піком тижня" in panel.inner_text()
                             assert "Повні години тижня: 1 / 168" in panel.inner_text()
                             assert "Нічне базове навантаження" in panel.inner_text()
                             grid_state_panel=panel.locator(".load-grid-state")
                             grid_state_panel.get_by_text("Усі фази ≤30 В",exact=False).first.wait_for()
                             assert "Споживання Офісу за станом мережі" in grid_state_panel.inner_text()
+                            assert "Разом за повністю покритими інтервалами" in grid_state_panel.inner_text()
                             assert "Усі фази ≤30 В" in grid_state_panel.inner_text() and "1 кВт·год" in grid_state_panel.inner_text()
                             assert "Частина фаз ≤30 В" in grid_state_panel.inner_text() and "споживання —" in grid_state_panel.inner_text()
                             assert "Не є підтвердженим журналом відключень" in grid_state_panel.inner_text()

@@ -408,28 +408,51 @@
   const inverters=(Array.isArray(snap.devices)?snap.devices:[])
    .filter(d=>/^deye_inverter_[12]$/.test(String(d.device_key||"")));
   if(inverters.length!==2)return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки обох інверторів"};
+  const accepted=sample=>sample&&sample.metadata_report===true&&sample.quality==="good"&&
+   sample.ingest_source==="rakurs_verified_decoder"&&sample.freshness_state==="online";
   const validMask=sample=>{
-   if(!sample||sample.metadata_report!==true||sample.quality!=="good"||
-      sample.ingest_source!=="rakurs_verified_decoder"||sample.freshness_state!=="online"||
-      typeof sample.raw_value!=="string"||!/^0x[0-9a-f]{1,16}$/i.test(sample.raw_value))return null;
+   if(!accepted(sample)||typeof sample.raw_value!=="string"||!/^0x[0-9a-f]{1,16}$/i.test(sample.raw_value))return null;
    try{return BigInt(sample.raw_value);}catch(_){return null;}
   };
-  let complete=true,alarm=false,first=null;
-  for(const device of inverters){
+  // Device state register p3_0146 (R500): 0 standby, 1 self-check, 2 normal, 3 alarm, 4 fault, 5 activating.
+  // On this site it read 2 for both inverters and 3 for the only recorded alarm.
+  const STATE_NAMES=["Standby","самоперевірка","Normal","тривога","помилка","запуск"];
+  const validState=sample=>{
+   if(!accepted(sample)||typeof sample.raw_value!=="string")return null;
+   const m=/^Код: ([0-5])$/.exec(sample.raw_value);return m?Number(m[1]):null;
+  };
+  // Priority: fault > alarm > confirmed normal > standby/self-check/start > unknown.
+  // A missing mask or device state is never read as "normal".
+  let complete=true,first=null;
+  const faults=[],alarms=[],states=[],stateText=[];
+  for(const [index,device] of inverters.entries()){
+   const slot=Number(String(device.device_key).slice(-1))||index+1;
    const fault=validMask(device.values?.inverter_fault);
    if(fault===null){complete=false;}else{
+    const codes=[];
     for(let bit=0;bit<64;bit++)if((fault&(1n<<BigInt(bit)))!==0n){
      const code="F"+String(bit+1).padStart(2,"0");
+     codes.push(code);
      if(first===null||Number(code.slice(1))<Number(first.slice(1)))first=code;
     }
+    if(codes.length)faults.push("Deye №"+slot+": "+codes.join(", "));
    }
    const warning=validMask(device.values?.inverter_alarm);
-   if(warning!==null&&warning!==0n)alarm=true;
+   if(warning===null){complete=false;}else if(warning!==0n)alarms.push("Deye №"+slot);
+   const state=validState(device.values?.inverter_status);
+   states.push(state);
+   if(state!==null)stateText.push("Deye №"+slot+": "+STATE_NAMES[state]);
   }
-  if(first!==null)return {state:"fault",text:first,description:"Активна помилка інвертора "+first};
-  if(alarm)return {state:"alarm",text:"AL",description:"Активне попередження інвертора"};
-  if(complete)return {state:"on",text:"ON",description:"Помилок інверторів немає"};
-  return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки обох інверторів"};
+  if(first!==null)return {state:"fault",text:first,description:"Активні помилки інверторів — "+faults.join("; ")};
+  if(states.includes(4))return {state:"fault",text:"ERR",description:"Інвертор повідомляє стан «помилка» без активного коду — "+stateText.join("; ")};
+  if(alarms.length)return {state:"alarm",text:"AL",description:"Активне попередження інвертора — "+alarms.join("; ")};
+  if(states.includes(3))return {state:"alarm",text:"AL",description:"Інвертор повідомляє стан «тривога» — "+stateText.join("; ")};
+  if(complete&&states.every(v=>v!==null)){
+   if(states.every(v=>v===2))return {state:"on",text:"ON",description:"Обидва інвертори в стані Normal; помилок і попереджень немає."};
+   return {state:"unknown",text:states.includes(1)?"CHK":states.includes(5)?"START":"STB",description:"Помилок немає, але не обидва інвертори в стані Normal — "+stateText.join("; ")};
+  }
+  if(complete)return {state:"unknown",text:"—",description:"Помилок і попереджень немає, але режим інверторів не підтверджено."};
+  return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки та попередження обох інверторів"};
  }
  function deyeDiagram(snap,onDetails,mobile){
 
@@ -1927,7 +1950,7 @@
  function enabled(){
   return true;
  }
- root.RakursV7=Object.freeze({render,enabled,geometry,diagram,fitChart,
+ root.RakursV7=Object.freeze({centralStatus,render,enabled,geometry,diagram,fitChart,
    seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
    highlightEnergyInterval:(host,range)=>handlers.get(host)?.highlightInterval?.(range)===true,
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),

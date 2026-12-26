@@ -21,7 +21,8 @@ assert.ok(route.indexOf("const gridRequest=hour===null")<route.indexOf("const da
 assert.ok(route.includes("gridRequest.then(paintGridState)"));
 assert.ok(route.includes("revision!==token||!box.isConnected"));
 assert.ok(route.includes("intervalSelection:true"));
-assert.ok(route.includes("archive.disabled=true"));
+assert.ok(!route.includes("archive.disabled=true")&&!route.includes("load-phases"));
+assert.ok(route.includes("bounds:[0,axisMax]"));
 assert.ok(!route.includes("openArchivePoint("));
 assert.ok(route.includes('f.state==="full"?f.v[0]:null'));
 assert.ok(route.includes('const peak=valid.reduce'));

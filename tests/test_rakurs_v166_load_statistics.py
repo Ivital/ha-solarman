@@ -56,6 +56,29 @@ class LoadStatisticsTests(unittest.TestCase):
             self.assertEqual(result["selected_day_statistics"]["complete_hours"], n)
             self.assertIn(n, (23, 25))
 
+    def test_coverage_denominator_counts_only_ended_hours(self):
+        day = date(2026, 12, 11)
+        h = history(day, [("full", D(1))] * (12*6))
+        # 06:30 Kyiv: six Kyiv hours (00:00-06:00) have ended.
+        now = utc_midnight(day) + timedelta(hours=6, minutes=30)
+        result = references(day, h, [], now=now)
+        self.assertEqual(result["week_coverage"][-1],
+            {"day": day.isoformat(), "complete_hours": 6, "calendar_hours": 6})
+        # Earlier days are complete calendar days; a future moment before the day gives none.
+        self.assertEqual(result["week_coverage"][0]["calendar_hours"], 24)
+        early = references(day, history(day, []), [], now=utc_midnight(day) - timedelta(hours=1))
+        self.assertEqual(early["week_coverage"][-1]["calendar_hours"], 0)
+
+    def test_repeated_dst_hour_is_marked(self):
+        day = date(2026, 10, 25)
+        n = (utc_midnight(day + timedelta(days=1))-utc_midnight(day)) // HOUR
+        h = history(day, [("full", D(1))] * (12*n))
+        now = utc_midnight(day + timedelta(days=2))
+        result = references(day, h, [], now=now)
+        flagged = [r["hour"] for r in result["hours"] if r.get("repeated")]
+        self.assertEqual(flagged, [3])
+        self.assertEqual(result["week_coverage"][-1]["calendar_hours"], 25)
+
 
 if __name__ == "__main__":
     unittest.main()

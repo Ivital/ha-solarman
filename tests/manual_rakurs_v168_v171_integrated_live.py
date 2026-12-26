@@ -26,6 +26,7 @@ def handler(web,func,path,params):
     return data,round((perf_counter()-began)*1000,2)
 
 def phase_window(web,lo,hi):
+    from standalone import grid_load_blueprint as grid_load_routes
     r,ms=handler(web,grid_load_routes.load_phase_history,"/api/v1/load/phase-history",{"start":utc(lo),"end":utc(hi)})
     emit("PHASE_HISTORY",{"start":utc(lo),"end":utc(hi),"state":r.get("state"),"reason":r.get("reason"),
                           "complete":r.get("complete_buckets"),"expected":r.get("expected_completed_buckets"),
@@ -71,6 +72,7 @@ def phase_window(web,lo,hi):
     return full
 
 def catalog(web,slot):
+    from standalone import archive_modbus_blueprint as archive_modbus_routes, parallel_blueprint as parallel_routes
     params={"device":"deye_inverter_"+str(slot)}
     legacy,ms=handler(web,archive_modbus_routes.modbus_fields,"/api/v1/modbus-fields",params)
     parallel,ms2=handler(web,parallel_routes.parallel_device_modbus,"/api/v1/parallel/modbus-fields",params)
