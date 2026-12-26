@@ -922,7 +922,10 @@ function weatherCalendarNote(buckets,now){
 // Every weather chart uses the same half-open calendar grid, including null
 // buckets. Automatic Y scale is independent of the shared UTC cursor/zoom.
 function weatherIntervalChart(key,title,lines,unit,buckets,zero=false){
-  const first=Date.parse(buckets[0]?.start),last=Date.parse(buckets.at(-1)?.end);
+  const first=Date.parse(buckets[0]?.start),fullEnd=Date.parse(buckets.at(-1)?.end);
+  // A running month would leave a quarter of the axis empty: stop at the later of the last data bucket and "now".
+  let dataEnd=first;for(const b of buckets)if(lines.some(l=>l.points.some(p=>p.observed_at_utc===b.start&&p.value_decimal!=null)))dataEnd=Math.max(dataEnd,Date.parse(b.end));
+  const last=Number.isFinite(fullEnd)?Math.min(fullEnd,Math.max(dataEnd,Date.now())):fullEnd;
   const byStart=new Map(buckets.map(b=>[b.start,b]));
   const normalized=lines.map(l=>({...l,points:l.points.map(p=>{
     const b=byStart.get(p.observed_at_utc);
@@ -1117,7 +1120,10 @@ function renderCamsAnalysis(cycle,host=main,archiveDay=()=>sharedDay(Date.now())
       body.appendChild(weatherCalendarNote(b,now));
       for(const [key,title,series] of [["ghi","Порівняння горизонтального опромінення",[["nasa","NASA"],["cams","CAMS"],["selected","Доповнений ряд"]]],["clear","Безхмарне опромінення",[["nasa","NASA"],["cams","CAMS"]]]]){
         const allLines=series.map(([source,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(source),dashed:source!=="cams",points:b.map(x=>({observed_at_utc:x.start,value_decimal:x[source][key+"_wh_m2"]==null?null:x[source][key+"_wh_m2"]/1000}))}));
-        const lines=allLines.some(l=>l.points.some(p=>p.value_decimal!=null))?allLines.filter(l=>l.points.some(p=>p.value_decimal!=null)):allLines;
+        let lines=allLines.some(l=>l.points.some(p=>p.value_decimal!=null))?allLines.filter(l=>l.points.some(p=>p.value_decimal!=null)):allLines;
+        // The supplemented series equals its only source when NASA has no data: draw it once.
+        const merged=lines.find(l=>l.label==="Доповнений ряд"),others=lines.filter(l=>l!==merged);
+        if(merged&&others.length===1&&merged.points.every((p,i)=>p.value_decimal===others[0].points[i]?.value_decimal))lines=others;
         add(body,element("h3","",title),weatherIntervalChart("cams_"+key,title,lines,"кВт·год/м²",b,true));
       }
       const componentLines=[["bhi_wh_m2","Пряме горизонтальне"],["dhi_wh_m2","Розсіяне"],["bni_wh_m2","Пряме нормальне"]].map(([k,label],i)=>({label,key:"pv_power",slot:i+1,color:solarColor(["beam","diffuse","normal"][i]),dashed:i===2,points:b.map(x=>({observed_at_utc:x.start,value_decimal:x.cams.hours===x.cams.expected_hours&&x.cams.components[k]!=null?x.cams.components[k]/1000:null}))}));
@@ -1733,7 +1739,8 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
     controls["horizon"+slot]=field;
   }
   const button=element("button","rv7-range","Розрахувати");button.type="button";tools.appendChild(button);
-  add(box,element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Пропускання 1 = без додаткового затінення, 0 = повне блокування відповідної складової. Горизонт: 12 кутових висот перешкод через 30° азимуту (0°, 30° … 330°), через кому, десяткова крапка. Нулі — без додаткової перешкоди. Пряме сонце нижче інтерпольованого горизонту блокується. Сталі коефіцієнти та горизонт — сценарні, не виміряна тінь. Розсіяне коригується лише окремим коефіцієнтом, відбите не змінюється. Сніг, локальні тіні на окремих модулях та електричний mismatch не моделюються. Для фізичних площин історична оцінка використовує обраний температурний режим; Температурна модель, NOCT, Gamma та сценарний AC-ліміт спільні з оптимізатором."),tools);host.appendChild(box);
+  const methodNote=element("details","poa-method-note");methodNote.appendChild(element("summary","","Як читати параметри сценарію"));methodNote.appendChild(element("p","subtle","Редаговані параметри інженерного сценарію. Азимут від півночі за годинниковою стрілкою. Оцінені потужності з окремого сценарію використовуються лише тут, не як паспортні дані. Пропускання 1 = без додаткового затінення, 0 = повне блокування відповідної складової. Горизонт: 12 кутових висот перешкод через 30° азимуту (0°, 30° … 330°), через кому, десяткова крапка. Нулі — без додаткової перешкоди. Пряме сонце нижче інтерпольованого горизонту блокується. Сталі коефіцієнти та горизонт — сценарні, не виміряна тінь. Розсіяне коригується лише окремим коефіцієнтом, відбите не змінюється. Сніг, локальні тіні на окремих модулях та електричний mismatch не моделюються. Для фізичних площин історична оцінка використовує обраний температурний режим; Температурна модель, NOCT, Gamma та сценарний AC-ліміт спільні з оптимізатором."));
+  add(box,methodNote,tools);host.appendChild(box);
   const profileNote=element("p","subtle",profile?.state==="configured"?"Завантажено збережений інженерний профіль. Зміни полів діють лише в поточному сценарії.":profile?.state==="configuration_error"?"Помилка профілю: використано лише явні сценарні значення.":"Профіль не збережено: використовуються сценарні припущення.");
   box.appendChild(profileNote);
   if(geometry)box.appendChild(element("p","subtle","Геометричні масиви 1/2 не є Deye №1/2. Потужності 660 Вт із паспорта; прив’язка орієнтації — "+(profile.topology.orientation_state==="provisional"?"гіпотеза":"підтверджена")+". AC-ліміти площин не є лімітами інверторів."));
