@@ -57,15 +57,15 @@ def joined_counter_rows_sql():
         "WHERE s.signal_key=%s ORDER BY m.observed_at_utc LIMIT %s")
 
 
-def joined_counter_boundary_rows_sql():
-    """Compact dense counter streams without losing continuity barriers.
+def _boundary_rows_sql(base,minute_of):
+    """Keep minute edges and every sample that touches a continuity barrier.
 
-    Keep the first and last joined sample in every UTC minute, plus every
-    sample around a duplicate, invalid evidence row, mapping change or
-    counter reset. The estimator still sees the complete stream whenever a
-    boundary could change the result, while ordinary minutes stay bounded.
+    One window specification (ORDER BY observed_at_utc) serves every
+    neighbour test, so the database sorts the month once. Minute edges and
+    duplicate timestamps are derived from the adjacent timestamps; a tied
+    timestamp is always kept, so the arbitrary order among ties cannot
+    change which rows are marked.
     """
-    base=joined_counter_rows_sql().rsplit(" ORDER BY m.observed_at_utc LIMIT %s",1)[0]
     return (
         "WITH base AS ("+base+"), ordered AS ("
         "SELECT base.*,"
@@ -77,13 +77,13 @@ def joined_counter_boundary_rows_sql():
         "LEAD(archive_evidence_state) OVER (ORDER BY observed_at_utc) AS next_evidence,"
         "LAG(mapping_revision) OVER (ORDER BY observed_at_utc) AS prev_revision,"
         "LEAD(mapping_revision) OVER (ORDER BY observed_at_utc) AS next_revision,"
-        "COUNT(*) OVER (PARTITION BY observed_at_utc) AS timestamp_count,"
-        "ROW_NUMBER() OVER (PARTITION BY TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',observed_at_utc) "
-        "ORDER BY observed_at_utc) AS minute_first,"
-        "ROW_NUMBER() OVER (PARTITION BY TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',observed_at_utc) "
-        "ORDER BY observed_at_utc DESC) AS minute_last FROM base),"
-        "marked AS (SELECT ordered.* FROM ordered WHERE minute_first=1 OR minute_last=1 "
-        "OR timestamp_count>1 "
+        "LAG(observed_at_utc) OVER (ORDER BY observed_at_utc) AS prev_at,"
+        "LEAD(observed_at_utc) OVER (ORDER BY observed_at_utc) AS next_at FROM base),"
+        "marked AS (SELECT ordered.* FROM ordered WHERE "
+        "prev_at IS NULL OR next_at IS NULL "
+        "OR "+minute_of("prev_at")+"<>"+minute_of("observed_at_utc")+" "
+        "OR "+minute_of("next_at")+"<>"+minute_of("observed_at_utc")+" "
+        "OR prev_at=observed_at_utc OR next_at=observed_at_utc "
         "OR quality<>'good' OR archive_evidence_state<>'recorded' OR value_decimal IS NULL OR mapping_revision IS NULL "
         "OR prev_quality<>'good' OR prev_evidence<>'recorded' OR prev_value IS NULL OR prev_revision IS NULL "
         "OR next_quality<>'good' OR next_evidence<>'recorded' OR next_value IS NULL OR next_revision IS NULL "
@@ -94,6 +94,19 @@ def joined_counter_boundary_rows_sql():
         "SELECT observed_at_utc,value_decimal,unit,quality,mapping_revision,archive_evidence_state "
         "FROM marked ORDER BY observed_at_utc LIMIT %s"
     )
+
+
+def joined_counter_boundary_rows_sql():
+    """Compact dense counter streams without losing continuity barriers.
+
+    Keep the first and last joined sample in every UTC minute, plus every
+    sample around a duplicate, invalid evidence row, mapping change or
+    counter reset. The estimator still sees the complete stream whenever a
+    boundary could change the result, while ordinary minutes stay bounded.
+    """
+    base=joined_counter_rows_sql().rsplit(" ORDER BY m.observed_at_utc LIMIT %s",1)[0]
+    return _boundary_rows_sql(
+        base,lambda column:"TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',"+column+")")
 
 
 def site_counter_rows_sql(revisions=None):
