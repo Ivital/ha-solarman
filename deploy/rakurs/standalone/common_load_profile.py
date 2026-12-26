@@ -127,10 +127,12 @@ def read_planning_profile(open_db,devices,buckets,cutoff,days,minimum=3):
             db.close()
 
 
-def references(day,history,records):
+def references(day,history,records,now=None):
     from .energy_period_rollup import utc_midnight,utc_value
     days=[(day-timedelta(days=i)).isoformat() for i in range(6,-1,-1)]
     week={}
+    # A local hour that occurs twice (autumn DST change) shares one display cell: the maximum of both.
+    repeated=set()
     week_coverage={d:0 for d in days}
     baseline={}
     dates=set()
@@ -153,6 +155,8 @@ def references(day,history,records):
             h=local.hour
             if d.isoformat() in days:
                 key=(d.isoformat(),h)
+                if key in week:
+                    repeated.add(key)
                 week[key]=max(week.get(key,D(0)),row["peak_5min_kw"])
             if (d.weekday()<5)==(day.weekday()<5):
                 baseline.setdefault(h,{}).setdefault(d,[]).append(row["mean_kw"])
@@ -161,6 +165,8 @@ def references(day,history,records):
     for row in selected_hours:
         local=row["start"].replace(tzinfo=timezone.utc).astimezone(ZONE)
         key=(day.isoformat(),local.hour)
+        if key in week:
+            repeated.add(key)
         week[key]=max(week.get(key,D(0)),row["peak_5min_kw"])
     band=[]
     t=utc_midnight(day)
@@ -173,13 +179,21 @@ def references(day,history,records):
         t+=HOUR
     # Count real UTC hours (23/24/25 in Kyiv), not heatmap display cells.
     # A repeated local hour may share a display cell, but counts twice here.
-    from datetime import date
+    # The denominator contains only hours that have already ended: the current day is
+    # not penalised for hours that have not happened yet, and a future day has none.
+    from datetime import date,datetime
+    if now is None:
+        now=datetime.now(timezone.utc).replace(tzinfo=None)
+    elif now.tzinfo is not None:
+        now=now.astimezone(timezone.utc).replace(tzinfo=None)
+    now_hour=now.replace(minute=0,second=0,microsecond=0)
     coverage=[]
     for key in days:
         d=date.fromisoformat(key)
-        expected=(utc_midnight(d+timedelta(days=1))-utc_midnight(d))//HOUR
+        lo,hi=utc_midnight(d),utc_midnight(d+timedelta(days=1))
+        expected=max(0,(min(hi,now_hour)-lo)//HOUR)
         coverage.append({"day":key,"complete_hours":week_coverage[key],"calendar_hours":expected})
-    return {"days":days,"hours":[{"day":d,"hour":h,"peak":v} for (d,h),v in sorted(week.items())],
+    return {"days":days,"hours":[{"day":d,"hour":h,"peak":v,**({"repeated":True} if (d,h) in repeated else {})} for (d,h),v in sorted(week.items())],
             "band":band,"historical_profile_days":len(dates),"week_coverage":coverage,
             "selected_day_statistics":load_statistics(day,history,selected_hours)}
 

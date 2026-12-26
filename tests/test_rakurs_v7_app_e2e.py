@@ -1599,6 +1599,18 @@ def run():
                             if page.locator("body").get_attribute("data-theme")!=theme:page.locator("#theme-toggle").click()
                             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+2"),(width,theme)
                             page.screenshot(path=str(OUT/f"inverter_diagnostic_{width}_{theme}.png"),full_page=True)
+                    # A12: on a low desktop window every sidebar item stays reachable by scrolling the sidebar itself.
+                    page.set_viewport_size({"width":1366,"height":480})
+                    sidebar_state=page.evaluate("""()=>{const s=document.querySelector('.sidebar');
+                        const links=[...s.querySelectorAll('a[href^="#/"]')];
+                        const out=[];
+                        for(const a of links){a.scrollIntoView({block:'nearest'});const r=a.getBoundingClientRect();
+                            out.push(r.height>0&&r.top>=-1&&r.bottom<=innerHeight+1);}
+                        return {overflow:getComputedStyle(s).overflowY,links:out.length,reachable:out.every(Boolean),
+                            page_scrolls:document.documentElement.scrollWidth<=innerWidth+2};}""")
+                    assert sidebar_state["overflow"] in ("auto","scroll") and sidebar_state["links"]>=5 and sidebar_state["reachable"] and sidebar_state["page_scrolls"],sidebar_state
+                    page.set_viewport_size({"width":1440,"height":900})
+                    print("RAKURS_AUDIT_A12_LOW_WINDOW_SIDEBAR=PASS")
                     assert not any(method=="POST" for method,path in server.calls)
                     print("RAKURS_INVERTER_DIAGNOSTIC_CATALOG_AND_SLOT=PASS")
                 finally:
@@ -3216,6 +3228,7 @@ def run():
                             grid_state_panel=panel.locator(".load-grid-state")
                             grid_state_panel.get_by_text("Усі фази ≤30 В",exact=False).first.wait_for()
                             assert "Споживання Офісу за станом мережі" in grid_state_panel.inner_text()
+                            assert "Разом за повністю покритими інтервалами" in grid_state_panel.inner_text()
                             assert "Усі фази ≤30 В" in grid_state_panel.inner_text() and "1 кВт·год" in grid_state_panel.inner_text()
                             assert "Частина фаз ≤30 В" in grid_state_panel.inner_text() and "споживання —" in grid_state_panel.inner_text()
                             assert "Не є підтвердженим журналом відключень" in grid_state_panel.inner_text()

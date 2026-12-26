@@ -2075,7 +2075,8 @@ async function renderLoadProfile(host,cycle,devices){
   function drawWeek(data){
     heat.replaceChildren(element("h3","","Максимум 5-хвилинних середніх за годину"));
     const scroll=element("div","load-week-scroll"), grid=element("div","load-heat");
-    const lookup=new Map(data.hours.filter(r=>r.peak!=null&&Number.isFinite(Number(r.peak))).map(r=>[r.day+"/"+r.hour,Number(r.peak)]));
+    const lookup=new Map(data.hours.filter(r=>r.peak!=null&&Number.isFinite(Number(r.peak))).map(r=>[r.day+"/"+r.hour,Number(r.peak)])),
+          repeatedHours=new Set(data.hours.filter(r=>r.repeated===true).map(r=>r.day+"/"+r.hour));
     // Display scale taken from the week's own peak (at least 5 kW), not an electrical limit or rating.
     const max=Math.max(5,Math.ceil(Math.max(0,...lookup.values())));
     grid.appendChild(element("span",""));
@@ -2085,7 +2086,7 @@ async function renderLoadProfile(host,cycle,devices){
       for(let h=0;h<24;h++){
         const cell=element("button","load-hour"),v=lookup.get(d+"/"+h);
         cell.type="button";cell.disabled=v===undefined;
-        cell.title=d+" · "+h+":00 · "+(cell.disabled?"Немає вимірювань":pretty(v,2)+" кВт");
+        cell.title=d+" · "+h+":00 · "+(cell.disabled?"Немає вимірювань":pretty(v,2)+" кВт")+(repeatedHours.has(d+"/"+h)?" · година повторюється при переході на зимовий час: максимум із двох":"");
         cell.setAttribute("aria-label",cell.title);
         if(!cell.disabled){
           cell.style.setProperty("--intensity",(16+78*Math.min(1,Math.max(0,v)/max))+"%");
@@ -2096,9 +2097,9 @@ async function renderLoadProfile(host,cycle,devices){
     }
     scroll.appendChild(grid);
     const coverage=data.week_coverage;
-    if(Array.isArray(coverage)&&coverage.length===7&&coverage.every(r=>data.days.includes(r.day)&&Number.isInteger(r.complete_hours)&&[23,24,25].includes(r.calendar_hours)&&r.complete_hours>=0&&r.complete_hours<=r.calendar_hours)){
+    if(Array.isArray(coverage)&&coverage.length===7&&coverage.every(r=>data.days.includes(r.day)&&Number.isInteger(r.complete_hours)&&Number.isInteger(r.calendar_hours)&&r.calendar_hours>=0&&r.calendar_hours<=25&&r.complete_hours>=0&&r.complete_hours<=r.calendar_hours)){
       const complete=coverage.reduce((n,r)=>n+r.complete_hours,0),expected=coverage.reduce((n,r)=>n+r.calendar_hours,0);
-      add(heat,element("p","subtle","Повні години тижня: "+complete+" / "+expected+" ("+pretty(100*complete/expected,1)+"%) · календарне покриття, включно з ще не завершеними годинами."));
+      add(heat,element("p","subtle","Повні години тижня: "+complete+" / "+expected+(expected>0?" ("+pretty(100*complete/expected,1)+"%)":"")+" · враховано лише години, що вже завершилися."));
       for(const row of coverage){
         const label=[...grid.querySelectorAll("strong")].find(e=>e.textContent===row.day.slice(8)+"."+row.day.slice(5,7));
         if(label)label.title="Повні години: "+row.complete_hours+" / "+row.calendar_hours;
@@ -2153,10 +2154,18 @@ async function renderLoadProfile(host,cycle,devices){
           const r=g.states?.[k];return r&&validNum(r.seconds)&&validNum(r.load_seconds)&&Number(r.load_seconds)<=Number(r.seconds)&&(r.energy_kwh===null||validNum(r.energy_kwh));
         });
         if(valid){
+          // Reconciliation: shares use one common denominator, the energy of fully covered 5-minute intervals.
+          const covered=Object.keys(labels).reduce((n,k)=>n+Number(g.states[k].load_seconds),0),
+                coveredEnergy=Object.keys(labels).reduce((n,k)=>n+(g.states[k].energy_kwh===null?0:Number(g.states[k].energy_kwh)),0),
+                uncovered=Math.max(0,Number(g.elapsed_seconds)-covered);
+          add(content,element("p","",
+            "Разом за повністю покритими інтервалами: "+energy(coveredEnergy)+" за "+duration(covered)+" з "+duration(g.elapsed_seconds)+
+            " · без спільного покриття: "+duration(uncovered)));
           for(const [k,label] of Object.entries(labels)){
-            const r=g.states[k];
-            content.appendChild(element("p","subtle",label+": "+duration(r.seconds)+" · споживання "+energy(r.energy_kwh)+" · спільне покриття "+duration(r.load_seconds)));
+            const r=g.states[k],share=coveredEnergy>0&&r.energy_kwh!==null?" ("+pretty(100*Number(r.energy_kwh)/coveredEnergy,1)+"% від покритого)":"";
+            content.appendChild(element("p","subtle",label+": "+duration(r.seconds)+" · споживання "+energy(r.energy_kwh)+share+" · спільне покриття "+duration(r.load_seconds)));
           }
+          content.appendChild(element("p","subtle","Сума стосується лише покритих 5-хв інтервалів, тому її не слід прирівнювати до добового лічильника: різниця — це непокриті інтервали та усереднення. Стан мережі — діагностична ознака, не журнал відключень."));
           const details=element("details",""),summary=element("summary","","Інтервали низької напруги (5-хв роздільність)");
           details.appendChild(summary);
           const episodes=Array.isArray(g.episodes)?g.episodes.filter(e=>["all_low","partial_low"].includes(e.state)&&Number.isFinite(Date.parse(e.start))&&Number.isFinite(Date.parse(e.end))&&Date.parse(e.end)>Date.parse(e.start)):[];
