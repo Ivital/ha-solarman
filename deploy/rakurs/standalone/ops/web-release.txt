@@ -1,16 +1,4 @@
-base=7eb396170a8f31adcce431dc8917ff6774f6ef80
-grid_load_blueprint.py
-static/app-parallel-twin-20261125.js
-static/app-stable-20261124.js
-static/app.js
-static/rakurs-archive-routes.js
-static/rakurs-chart.js
-static/rakurs-equipment-routes.js
-static/rakurs-event-routes.js
+base=484a2a002237c8e5264dfa25bbeae396d0be5303
 static/rakurs-overview.bundle.css
-static/rakurs-parallel-routes.js
-static/rakurs-register-routes.js
-static/rakurs-system-routes.js
-static/rakurs-trend-routes.js
 static/rakurs-v7.css
 templates/index.html
