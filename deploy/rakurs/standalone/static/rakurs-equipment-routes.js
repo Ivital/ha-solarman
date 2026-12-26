@@ -2097,9 +2097,14 @@ async function renderLoadProfile(host,cycle,devices){
       if(hour===null)drawWeek(data);
       if(hour===null&&data.selected_day_statistics){
         const s=data.selected_day_statistics,fmt=v=>v!=null&&Number.isFinite(Number(v))?pretty(Number(v),2)+" кВт":"—";
-        add(body,element("p","subtle","Максимум повних 5-хв середніх: "+fmt(s.peak_5min_kw)+" · "+s.complete_5min+" / "+s.calendar_5min+" інтервалів."),
-          element("p","subtle","Максимум повних годинних середніх: "+fmt(s.peak_hour_mean_kw)+" · "+s.complete_hours+" / "+s.calendar_hours+" год."),
-          element("p","subtle","Нічне базове навантаження (00:00–06:00, медіана повних годинних середніх): "+fmt(s.night_median_hour_mean_kw)+" · "+s.night_complete_hours+" / "+s.night_calendar_hours+" год. Миттєві піки не визначаються з усереднених даних."));
+        const stats=element("div","weather-stats load-day-stats");
+        for(const [label,value,note] of [
+          ["Максимум 5-хв середніх",fmt(s.peak_5min_kw),s.complete_5min+" / "+s.calendar_5min+" інтервалів"],
+          ["Максимум годинних середніх",fmt(s.peak_hour_mean_kw),s.complete_hours+" / "+s.calendar_hours+" год"],
+          ["Нічне базове навантаження (00:00–06:00)",fmt(s.night_median_hour_mean_kw),"медіана повних годинних середніх · "+s.night_complete_hours+" / "+s.night_calendar_hours+" год"]]){
+          const card=element("div","weather-stat");add(card,element("small","",label),element("strong","",value),element("small","subtle",note));stats.appendChild(card);
+        }
+        add(body,stats,element("p","subtle","Миттєві піки не визначаються з усереднених даних."));
       }
 
       if(hour===null){
