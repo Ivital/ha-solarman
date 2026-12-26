@@ -399,7 +399,7 @@ async function renderEvents(cycle) {
   main.appendChild(eventPanel);
 
   const batchPanel = panel("Історія завантажень",
-    "Системні записи з rakurs_ingest_batches. Це не аварії Deye.");
+    "Системні записи про завантаження даних. Це не аварії Deye.");
   const batchBody = element("div", "events-list");
   batchPanel.appendChild(batchBody);
   main.appendChild(batchPanel);
@@ -434,7 +434,7 @@ async function renderEvents(cycle) {
   if (events.status !== "fulfilled") {
     deviceCard.childNodes[0].textContent = "—";
     deviceBody.appendChild(createEmpty("Журнал недоступний",
-      "Не вдалося прочитати rakurs_device_events."));
+      "Не вдалося прочитати журнал подій обладнання."));
   } else {
     const items = events.value.events || [];
     deviceCard.childNodes[0].textContent = String(pageIndex*50+items.length)+(events.value.has_more?"+":"");
@@ -442,6 +442,16 @@ async function renderEvents(cycle) {
       deviceBody.appendChild(createEmpty("Подій обладнання поки немає",
         "За вибраними фільтрами немає записів. Це не доводить відсутності аварій."));
     }
+    let run=null;
+    const flushRun=()=>{
+      if(!run)return;
+      if(run.rows.length<3){for(const r of run.rows)deviceBody.appendChild(r);}
+      else{
+        const box=element("details","event-group"),head=element("summary","","Обмін Modbus · "+run.label+" · "+displayDeviceKey(run.device)+" · × "+run.rows.length+" поспіль");
+        box.appendChild(head);for(const r of run.rows)box.appendChild(r);deviceBody.appendChild(box);
+      }
+      run=null;
+    };
     for (const record of items) {
       const row = element("article", "event-row");row.dataset.eventId=record.id;
       const level = String(record.severity || "info").toLowerCase();
@@ -458,8 +468,14 @@ async function renderEvents(cycle) {
       add(stamp, element("span", "event-severity", level),
         element("time", "", time(record.observed_at_utc)));
       add(row, marker, info, stamp);
-      deviceBody.appendChild(row);
+      if(transport){
+        const label=record.message||record.event_code;
+        if(run&&(run.code!==record.event_code||run.device!==record.device_key||run.label!==label))flushRun();
+        if(!run)run={code:record.event_code,device:record.device_key,label,rows:[]};
+        run.rows.push(row);
+      }else{flushRun();deviceBody.appendChild(row);}
     }
+    flushRun();
   }
   }
   function reset(){pageIndex=0;cursors=[null];nextCursor=null;snapshot=null;anchor=Date.now();term=search.value.trim();loadEvents();}
@@ -473,7 +489,7 @@ async function renderEvents(cycle) {
   if (batches.status !== "fulfilled") {
     batchCard.childNodes[0].textContent = "—";
     batchBody.appendChild(createEmpty("Журнал завантажень недоступний",
-      "Не вдалося прочитати rakurs_ingest_batches."));
+      "Не вдалося прочитати журнал завантажень."));
   } else {
     const items = batches.value.batches || [];
     batchCard.childNodes[0].textContent = String(items.length);

@@ -3263,8 +3263,10 @@ function renderTouSettings(cycle,host,reserveField){
         const clock=d.slots[String(slot)]?.clock;
         const clockLabels={missing:"немає підтвердженого запису",invalid:"некоректний запис",archived:"архівний запис",matches_kyiv_at_capture:"збіг із Києвом у момент зчитування",differs_from_kyiv_at_capture:"розбіжність із Києвом у момент зчитування"};
         if(clock)out.appendChild(element("p","subtle","Годинник Deye №"+slot+": "+(clockLabels[clock.state]||"невідомо")+(clock.observation?" · "+clock.observation.value+" · вік "+clock.observation.age_seconds+" с":"")+(Number.isFinite(clock.offset_from_kyiv_seconds)?" · відхилення "+clock.offset_from_kyiv_seconds+" с":"")));
-        const rows=[];for(let i=0;i<6;i++)rows.push([i+1,label(get(slot,66+i)),label(get(slot,72+i)),label(get(slot,78+i)),label(get(slot,84+i)),label(get(slot,90+i))]);
-        add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows));
+        const plain=x=>x?.value==null?"—":x.value+(x.unit?" "+x.unit:""),ages=[];
+        const rows=[];for(let i=0;i<6;i++){const cells=[66+i,72+i,78+i,84+i,90+i].map(n=>get(slot,n));for(const c of cells)if(c&&Number.isFinite(Number(c.age_seconds)))ages.push(Number(c.age_seconds));rows.push([i+1,...cells.map(plain)]);}
+        add(out,element("h3","","Deye №"+slot+" · TOU: "+label(get(slot,65))),table(["Програма","Час","Power","Напруга","SOC","Заряд"],rows),
+          element("p","subtle",ages.length?"Вік записів програм: "+Math.min(...ages)+(Math.max(...ages)!==Math.min(...ages)?"–"+Math.max(...ages):"")+" с":"Записів програм немає"));
       }
       const specs=[[21,"Налаштована ємність"],[161,"Уточнена ємність (звіт)"],[27,"Макс. струм заряду"],[28,"Макс. струм розряду"],
         [33,"Shutdown SOC"],[34,"Restart SOC"],[35,"Low SOC"],[43,"Струм генератора"],[45,"Початок заряду Grid"],[46,"Струм Grid"]];

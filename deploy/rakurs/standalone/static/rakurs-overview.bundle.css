@@ -3090,3 +3090,15 @@ body[data-route=overview] .rakurs-energy-records tbody :is(th,td),body[data-rout
 body[data-route=overview] .rakurs-energy-records .data-table td{text-align:center;padding:6px 10px}
 body[data-route=overview] .rakurs-energy-records .energy-row-select{padding:3px 4px}
 .weather-source-warning{margin:8px 0;padding:8px 12px;border:1px solid var(--ux-warn,#b45309);border-left-width:4px;border-radius:8px;background:color-mix(in srgb,var(--ux-warn,#b45309) 8%,var(--ux-surface));color:var(--ux-title);font-size:13px}
+/* Runs of identical Modbus transport events collapse into one row; registers gap summary */
+.event-group{border-bottom:1px solid var(--ux-line,#dde4ec);padding:4px 0}
+.event-group>summary{cursor:pointer;font-weight:600;padding:8px 0}
+.register-gaps{margin:10px 0}
+.register-gaps>summary{cursor:pointer;font-weight:600}
+/* Polling controls: one primary action, a visibly separate stop */
+.settings-save.settings-save-primary{background:var(--ux-accent,#1a5fd0);border-color:var(--ux-accent,#1a5fd0);color:#fff}
+.settings-save.settings-save-danger{border-color:var(--ux-danger,#b42318);color:var(--ux-danger,#b42318);background:transparent}
+/* History and Archive read as one workspace with a two-way switch */
+.history-mode-switch{display:inline-flex;gap:2px;margin:0 0 12px;padding:3px;border:1px solid var(--ux-line,#dde4ec);border-radius:10px;background:var(--ux-surface,transparent)}
+.history-mode-switch a{padding:6px 16px;border-radius:8px;color:inherit;text-decoration:none;font-weight:600}
+.history-mode-switch a.active{background:var(--ux-accent,#1a5fd0);color:#fff}
