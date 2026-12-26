@@ -2097,9 +2097,14 @@ async function renderLoadProfile(host,cycle,devices){
       if(hour===null)drawWeek(data);
       if(hour===null&&data.selected_day_statistics){
         const s=data.selected_day_statistics,fmt=v=>v!=null&&Number.isFinite(Number(v))?pretty(Number(v),2)+" кВт":"—";
-        add(body,element("p","subtle","Максимум повних 5-хв середніх: "+fmt(s.peak_5min_kw)+" · "+s.complete_5min+" / "+s.calendar_5min+" інтервалів."),
-          element("p","subtle","Максимум повних годинних середніх: "+fmt(s.peak_hour_mean_kw)+" · "+s.complete_hours+" / "+s.calendar_hours+" год."),
-          element("p","subtle","Нічне базове навантаження (00:00–06:00, медіана повних годинних середніх): "+fmt(s.night_median_hour_mean_kw)+" · "+s.night_complete_hours+" / "+s.night_calendar_hours+" год. Миттєві піки не визначаються з усереднених даних."));
+        const stats=element("div","weather-stats load-day-stats");
+        for(const [label,value,note] of [
+          ["Максимум 5-хв середніх",fmt(s.peak_5min_kw),s.complete_5min+" / "+s.calendar_5min+" інтервалів"],
+          ["Максимум годинних середніх",fmt(s.peak_hour_mean_kw),s.complete_hours+" / "+s.calendar_hours+" год"],
+          ["Нічне базове навантаження (00:00–06:00)",fmt(s.night_median_hour_mean_kw),"медіана повних годинних середніх · "+s.night_complete_hours+" / "+s.night_calendar_hours+" год"]]){
+          const card=element("div","weather-stat");add(card,element("small","",label),element("strong","",value),element("small","subtle",note));stats.appendChild(card);
+        }
+        add(body,stats,element("p","subtle","Миттєві піки не визначаються з усереднених даних."));
       }
 
       if(hour===null){
@@ -3484,7 +3489,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     const sourceSlot=["grid","load"].includes(type)?1:state.selectedSlotNo;
     const heading=element("h2","","Три фази");heading.title="Локальні фазні вимірювання · Deye №"+sourceSlot;
     box.appendChild(heading);box.dataset.sourceSlot=String(sourceSlot);
-    box.appendChild(element("p","subtle","Локальні фазні вимірювання · Deye №"+sourceSlot));
+    box.appendChild(element("p","subtle","Локальні фазні вимірювання · Deye №"+sourceSlot+(type==="load"?" · сума обох Deye — на графіку «Офіс» нижче":"")));
     const grid=element("div","product-phase-grid"),phaseRows=new Map();
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.dataset.phase=String(n);card.appendChild(element("h3","","L"+n));
@@ -3532,6 +3537,11 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
         phaseExpiry=root.setTimeout(()=>{if(box.isConnected)paintPhase(next,siteReport);},Math.max(1,remaining));
         if(type==="load"){
           const o=paired.office;
+          // The page KPI is the sum of both inverters, so the phase picture must show the same sum, not only Deye №1.
+          if(o&&Array.isArray(o.phases)&&o.phases.length===3){
+            phaseCharts.appendChild(technicalBars("Офіс · сума обох Deye, кВт",o.phases.map((v,i)=>({name:"L"+(i+1),r:Number.isFinite(v)?{value_decimal:v,unit:"кВт"}:null})),["#3b82f6","#e6a23c","#22a879"]));
+            phaseCharts.hidden=false;
+          }
           line("office",o?"Офіс · оцінка за двома Deye · "+o.phases.map((v,i)=>"L"+(i+1)+" "+kw(v)).join(" · ")+
             " · звіт "+kw(o.total)+" · сума фаз мінус звіт "+kw(o.residual):"Офіс · бракує фазних показів спільного пакета.");
         }else{
@@ -4326,7 +4336,8 @@ async function renderGroup(groups, title, cycle) {
     page=Math.max(0,Math.min(pages-1,page));
     const first=page*size,end=Math.min(first+size,matches.length),shown=new Set(matches.slice(first,end));
     for(const entry of entries)entry.row.hidden=!shown.has(entry);
-    count.textContent="Знайдено "+matches.length+" із "+items.length;
+    const unrecorded=(battery||inverter)?0:entries.filter(e=>{const r=values[e.metric.key];return !r||r.value_decimal==null||r.value_decimal==="";}).length;
+    count.textContent="Знайдено "+matches.length+" із "+items.length+(unrecorded?" · без запису: "+unrecorded:"");
     pageLabel.textContent=matches.length?(first+1)+"–"+end+" · Сторінка "+(page+1)+"/"+pages:"Немає збігів";
     prev.disabled=page===0;next.disabled=page+1>=pages;pager.hidden=pages===1;
   }

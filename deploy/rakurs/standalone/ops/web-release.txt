@@ -1,4 +1,4 @@
-base=1d0c467b54489954ba1c27f7222e5106cd6bab50
+base=3b718ec0e171862cc2fb33c5bb0498a8649d1a54
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
