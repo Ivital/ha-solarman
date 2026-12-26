@@ -4,7 +4,7 @@ Read each registered stream in an indexed, capped range under a consistent
 snapshot. Full estimates require uninterrupted, valid, nondecreasing
 segments with maximum 120s gap. No interpolation over resets or bad samples.
 """
-from datetime import timedelta
+from datetime import datetime,timedelta
 from decimal import Decimal
 from time import monotonic
 import re
@@ -57,43 +57,44 @@ def joined_counter_rows_sql():
         "WHERE s.signal_key=%s ORDER BY m.observed_at_utc LIMIT %s")
 
 
-def joined_counter_boundary_rows_sql():
-    """Compact dense counter streams without losing continuity barriers.
+# Month heatmap reads one counter stream. The database only joins and orders
+# it (about 3 s for a month of samples); window functions over the joined
+# rows needed more than the 10 s statement limit, so the boundary pass is a
+# single linear scan here.
+MAX_RAW_POINTS=160000
+RAW_CHUNK=timedelta(days=2)
+_MINUTE=timedelta(minutes=1)
+_EPOCH=datetime(2000,1,1)
+
+
+def compact_boundary_rows(rows):
+    """Keep minute edges and every sample that touches a continuity barrier.
 
     Keep the first and last joined sample in every UTC minute, plus every
     sample around a duplicate, invalid evidence row, mapping change or
     counter reset. The estimator still sees the complete stream whenever a
-    boundary could change the result, while ordinary minutes stay bounded.
+    boundary could change the result. A tied timestamp is always kept, so the
+    arbitrary order among ties cannot change which rows are marked.
     """
-    base=joined_counter_rows_sql().rsplit(" ORDER BY m.observed_at_utc LIMIT %s",1)[0]
-    return (
-        "WITH base AS ("+base+"), ordered AS ("
-        "SELECT base.*,"
-        "LAG(value_decimal) OVER (ORDER BY observed_at_utc) AS prev_value,"
-        "LEAD(value_decimal) OVER (ORDER BY observed_at_utc) AS next_value,"
-        "LAG(quality) OVER (ORDER BY observed_at_utc) AS prev_quality,"
-        "LEAD(quality) OVER (ORDER BY observed_at_utc) AS next_quality,"
-        "LAG(archive_evidence_state) OVER (ORDER BY observed_at_utc) AS prev_evidence,"
-        "LEAD(archive_evidence_state) OVER (ORDER BY observed_at_utc) AS next_evidence,"
-        "LAG(mapping_revision) OVER (ORDER BY observed_at_utc) AS prev_revision,"
-        "LEAD(mapping_revision) OVER (ORDER BY observed_at_utc) AS next_revision,"
-        "COUNT(*) OVER (PARTITION BY observed_at_utc) AS timestamp_count,"
-        "ROW_NUMBER() OVER (PARTITION BY TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',observed_at_utc) "
-        "ORDER BY observed_at_utc) AS minute_first,"
-        "ROW_NUMBER() OVER (PARTITION BY TIMESTAMPDIFF(MINUTE,'2000-01-01 00:00:00',observed_at_utc) "
-        "ORDER BY observed_at_utc DESC) AS minute_last FROM base),"
-        "marked AS (SELECT ordered.* FROM ordered WHERE minute_first=1 OR minute_last=1 "
-        "OR timestamp_count>1 "
-        "OR quality<>'good' OR archive_evidence_state<>'recorded' OR value_decimal IS NULL OR mapping_revision IS NULL "
-        "OR prev_quality<>'good' OR prev_evidence<>'recorded' OR prev_value IS NULL OR prev_revision IS NULL "
-        "OR next_quality<>'good' OR next_evidence<>'recorded' OR next_value IS NULL OR next_revision IS NULL "
-        "OR (prev_revision IS NOT NULL AND mapping_revision<>prev_revision) "
-        "OR (next_revision IS NOT NULL AND mapping_revision<>next_revision) "
-        "OR (prev_value IS NOT NULL AND value_decimal<prev_value) "
-        "OR (next_value IS NOT NULL AND next_value<value_decimal)) "
-        "SELECT observed_at_utc,value_decimal,unit,quality,mapping_revision,archive_evidence_state "
-        "FROM marked ORDER BY observed_at_utc LIMIT %s"
-    )
+    def barrier(r):
+        return (r["quality"]!="good" or r["archive_evidence_state"]!="recorded"
+                or r["value_decimal"] is None or r["mapping_revision"] is None)
+    last=len(rows)-1
+    kept=[]
+    for i,r in enumerate(rows):
+        if i==0 or i==last:
+            kept.append(r);continue
+        prev,nxt=rows[i-1],rows[i+1]
+        t=r["observed_at_utc"]
+        minute=(t-_EPOCH)//_MINUTE
+        if ((prev["observed_at_utc"]-_EPOCH)//_MINUTE!=minute or (nxt["observed_at_utc"]-_EPOCH)//_MINUTE!=minute
+                or prev["observed_at_utc"]==t or nxt["observed_at_utc"]==t
+                or barrier(r) or barrier(prev) or barrier(nxt)
+                or (r["mapping_revision"]!=prev["mapping_revision"])
+                or (r["mapping_revision"]!=nxt["mapping_revision"])
+                or r["value_decimal"]<prev["value_decimal"] or nxt["value_decimal"]<r["value_decimal"]):
+            kept.append(r)
+    return kept
 
 
 def site_counter_rows_sql(revisions=None):
@@ -218,11 +219,29 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                     sql=site_counter_rows_sql(revisions)
                     params=(*revisions,*params)
                 elif evidence_sql is None:
-                    sql=(joined_counter_boundary_rows_sql() if minute_boundaries else joined_counter_rows_sql())
+                    sql=joined_counter_rows_sql()
                 else:
                     sql=evidence_sql(sql)+" ORDER BY observed_at_utc"
-                cur.execute(sql,params)
-                raw=cur.fetchall()
+                if minute_boundaries and evidence_sql is None and not site_counters:
+                    # One statement per chunk, so no single read approaches the 10 s limit
+                    # however dense the stream is; the shared budget still bounds the total.
+                    raw=[]
+                    start=lo
+                    while start<=hi and len(raw)<=MAX_RAW_POINTS:
+                        stop=min(start+RAW_CHUNK,hi+timedelta(microseconds=1))
+                        if monotonic()-started>budget:
+                            raise TimeoutError("Counter estimate read budget exhausted")
+                        cur.execute(sql,(d["id"],start,stop-timedelta(microseconds=1),key,MAX_RAW_POINTS+1-len(raw)))
+                        raw.extend(cur.fetchall())
+                        start=stop
+                    if len(raw)>MAX_RAW_POINTS:
+                        errors[slot,key]="sample_limit"
+                        results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")
+                        continue
+                    raw=compact_boundary_rows(raw)
+                else:
+                    cur.execute(sql,params)
+                    raw=cur.fetchall()
                 if len(raw)>MAX_STREAM_POINTS:
                     errors[slot,key]="sample_limit"
                     results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")
