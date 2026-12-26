@@ -62,6 +62,7 @@ def joined_counter_rows_sql():
 # rows needed more than the 10 s statement limit, so the boundary pass is a
 # single linear scan here.
 MAX_RAW_POINTS=160000
+RAW_CHUNK=timedelta(days=2)
 _MINUTE=timedelta(minutes=1)
 _EPOCH=datetime(2000,1,1)
 
@@ -219,17 +220,28 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                     params=(*revisions,*params)
                 elif evidence_sql is None:
                     sql=joined_counter_rows_sql()
-                    if minute_boundaries:params=(*params[:-1],MAX_RAW_POINTS+1)
                 else:
                     sql=evidence_sql(sql)+" ORDER BY observed_at_utc"
-                cur.execute(sql,params)
-                raw=cur.fetchall()
                 if minute_boundaries and evidence_sql is None and not site_counters:
+                    # One statement per chunk, so no single read approaches the 10 s limit
+                    # however dense the stream is; the shared budget still bounds the total.
+                    raw=[]
+                    start=lo
+                    while start<=hi and len(raw)<=MAX_RAW_POINTS:
+                        stop=min(start+RAW_CHUNK,hi+timedelta(microseconds=1))
+                        if monotonic()-started>budget:
+                            raise TimeoutError("Counter estimate read budget exhausted")
+                        cur.execute(sql,(d["id"],start,stop-timedelta(microseconds=1),key,MAX_RAW_POINTS+1-len(raw)))
+                        raw.extend(cur.fetchall())
+                        start=stop
                     if len(raw)>MAX_RAW_POINTS:
                         errors[slot,key]="sample_limit"
                         results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")
                         continue
                     raw=compact_boundary_rows(raw)
+                else:
+                    cur.execute(sql,params)
+                    raw=cur.fetchall()
                 if len(raw)>MAX_STREAM_POINTS:
                     errors[slot,key]="sample_limit"
                     results[slot,key]=missing_intervals(buckets,cutoff,"sample_limit")

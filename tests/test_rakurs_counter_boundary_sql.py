@@ -89,6 +89,7 @@ class BoundaryRowsTest(unittest.TestCase):
             kept = ce.compact_boundary_rows(as_python_rows(ordered))
             got = [(r["observed_at_utc"].strftime("%Y-%m-%d %H:%M:%S"), None if r["value_decimal"] is None else float(r["value_decimal"]),
                     r["unit"], r["quality"], r["mapping_revision"], r["archive_evidence_state"]) for r in kept]
+            db.close()
             self.assertEqual(sorted(map(repr, expected)), sorted(map(repr, got)), "seed %d" % seed)
 
     def test_edge_cases(self):
@@ -100,6 +101,71 @@ class BoundaryRowsTest(unittest.TestCase):
         sql = ce.joined_counter_rows_sql()
         self.assertNotIn(" OVER (", sql)
         self.assertTrue(sql.endswith("ORDER BY m.observed_at_utc LIMIT %s"))
+
+
+class FakeDb:
+    """Serves one counter stream from memory and records every ranged read."""
+    def __init__(self, rows, cutoff):
+        self.rows, self.cutoff, self.reads = rows, cutoff, []
+    def cursor(self):
+        return FakeCursor(self)
+    def rollback(self):
+        pass
+    def close(self):
+        pass
+
+
+class FakeCursor:
+    def __init__(self, db):
+        self.db, self.result = db, []
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+    def execute(self, sql, params=()):
+        if "UTC_TIMESTAMP" in sql:
+            self.result = [{"cutoff": self.db.cutoff}]
+        elif "rakurs_samples" in sql:
+            device, lo, hi, key, limit = params
+            self.db.reads.append((lo, hi, limit))
+            self.result = [r for r in self.db.rows if lo <= r["observed_at_utc"] <= hi][:limit]
+        else:
+            self.result = []
+    def fetchone(self):
+        return self.result[0]
+    def fetchall(self):
+        return self.result
+
+
+class ChunkedReadTest(unittest.TestCase):
+    def test_month_is_read_in_disjoint_chunks_and_matches_a_single_read(self):
+        start = datetime(2026, 12, 1)
+        buckets = [(start+timedelta(hours=i), start+timedelta(hours=i+1), "h%d" % i, "k%d" % i) for i in range(24*7)]
+        rows, t, value = [], start-timedelta(seconds=100), 100.0
+        while t < start+timedelta(days=7, seconds=100):
+            rows.append({"observed_at_utc": t, "value_decimal": Decimal(str(round(value, 1))), "unit": "kWh", "quality": "good",
+                         "mapping_revision": "a"*64, "archive_evidence_state": "recorded"})
+            t += timedelta(seconds=37)
+            value += 0.1
+        # A sample exactly on the two-day chunk edge must be read exactly once.
+        edge = start-timedelta(seconds=120)+ce.RAW_CHUNK
+        rows.append({**rows[0], "observed_at_utc": edge, "value_decimal": Decimal("500.0")})
+        rows.sort(key=lambda r: r["observed_at_utc"])
+        db = FakeDb(rows, datetime(2027, 1, 1))
+        devices = [{"slot_no": 1, "id": 1}]
+        cutoff, result, errors = ce.load_estimates(lambda: db, None, devices, ((1, "load_energy_total"),), buckets, minute_boundaries=True)
+        self.assertEqual(errors, {})
+        self.assertGreater(len(db.reads), 2)
+        for (a_lo, a_hi, _), (b_lo, b_hi, _) in zip(db.reads, db.reads[1:]):
+            self.assertEqual(b_lo, a_hi+timedelta(microseconds=1))
+        self.assertEqual(db.reads[0][0], start-timedelta(seconds=120))
+        self.assertGreaterEqual(db.reads[-1][1], buckets[-1][1])
+        self.assertTrue(any(r[0] <= edge <= r[1] for r in db.reads))
+        # Same coverage as reading the whole range in one statement.
+        whole = ce.compact_boundary_rows([r for r in rows if db.reads[0][0] <= r["observed_at_utc"] <= db.reads[-1][1]])
+        expected = ce.counter_intervals([(r["observed_at_utc"], ce.counter_value(r["value_decimal"], r["unit"]), r["mapping_revision"]) for r in whole],
+                                        buckets, cutoff)
+        self.assertEqual(result[(1, "load_energy_total")], expected)
 
 
 if __name__ == "__main__":
