@@ -173,8 +173,8 @@ function saveEnergyCsv(csv,file){
 }
 function renderSiteHourly(host,cycle,range,scope){
   const body=element("div","balance-body");
-  add(host,element("h2","","Погодинний енергобаланс"),element("p","subtle","V2 · вибраний проміжок графіків, години Києва, включно з неповними крайніми годинами. "+scopeText(scope)),body);
-  body.appendChild(element("p","subtle","Очікування спільного набору графіків V2…"));
+  add(host,element("h2","","Погодинний енергобаланс"),element("p","subtle","Вибраний проміжок графіків, години Києва, включно з неповними крайніми годинами. "+scopeText(scope)),body);
+  body.appendChild(element("p","subtle","Очікування спільного набору графіків…"));
   readSiteHistory(range,scope,cycle).then(site=>{
     if(!current(cycle)||!host.isConnected)return;
     const M=root.RakursV7Model,hours=M.siteHourly(site),total=M.siteEnergySummary(site.scenario.buckets);
@@ -209,7 +209,7 @@ function renderSiteHourly(host,cycle,range,scope){
     for(const i of [...new Set([0,Math.floor(hours.length/4),Math.floor(hours.length/2),Math.floor(hours.length*3/4),hours.length-1])])ticks.appendChild(element("small","",localValue(new Date(hours[i].start)).slice(-5)));
     const scroll=element("div","balance-chart-scroll"),track=element("div","balance-chart-track");track.style.setProperty("--balance-hour-count",String(hours.length));add(frame,axis,chart);add(track,frame,ticks);scroll.appendChild(track);
     body.replaceChildren();add(body,download,keys,element("small","subtle","Надходження · кВт·год"),scroll,element("small","subtle","Використання · кВт·год · Штрихування — неповне покриття"),info);pick(null);
-  }).catch(error=>{if(current(cycle)&&host.isConnected)body.replaceChildren(createEmpty("Погодинний баланс V2 недоступний",String(error.message||"Повторіть запит.")));});
+  }).catch(error=>{if(current(cycle)&&host.isConnected)body.replaceChildren(createEmpty("Погодинний баланс недоступний",String(error.message||"Повторіть запит.")));});
 }
 async function renderTrends(cycle) {
   addStatusMessage();
@@ -406,12 +406,12 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
     const summary=element("article","product-comparison-card product-comparison-full product-balance");
     summary.dataset.energyMethod="site_v2";summary.dataset.gridScope=scope;
     summary.appendChild(element("h3","","Зведення енергосистеми"));totals.prepend(summary);
-    summary.appendChild(element("p","subtle","Очікування звіту V2…"));
+    summary.appendChild(element("p","subtle","Очікування звіту…"));
     try{
       const M=root.RakursV7Model;
       if(selectedPeriod==="range"){
         if(!Number.isFinite(range.start)||!Number.isFinite(range.end)||range.end<=range.start||range.end-range.start>25*3600000){
-          summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","Зведення V2: довільний інтервал до 25 годин. Для довших періодів виберіть добу, місяць або рік. Лічильники гілок не підставляються."));
+          summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","Зведення: довільний інтервал до 25 годин. Для довших періодів виберіть добу, місяць або рік. Лічильники гілок не підставляються."));
           return;
         }
         const site=await readSiteHistory(range,scope,cycle);
@@ -423,14 +423,14 @@ async function renderComparativeAnalytics(cycle,devices,energy,trends){
       }else if(["day","month","year"].includes(selectedPeriod)){
         const data=await api("/parallel/site-rollup?"+new URLSearchParams({date:day,period:selectedPeriod}));
         if(!current(cycle)||token!==energyNo)return;
-        if(data?.period!==selectedPeriod||data?.date!==day)throw Error("Невідповідний період V2");
+        if(data?.period!==selectedPeriod||data?.date!==day)throw Error("Невідповідний період");
         const view=M.siteRollupView(data,scope);
         summary.replaceChildren(element("h3","","Зведення енергосистеми"));
         siteSummaryCard(summary,{coverage:view.coverage,covered:view.covered,elapsed:view.elapsed,values:view.rows.slice(0,8).map(r=>r.raw),incoming:view.rows[8].raw,outgoing:view.rows[9].raw,residual:view.rows[10].raw},scope,{start:Date.parse(data.first),end:Date.parse(data.last)});
       }else{
-        summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","V2 не підсумовує весь архів без підтвердженого покриття. Виберіть календарний період."));
+        summary.replaceChildren(element("h3","","Зведення енергосистеми"),element("p","subtle","Зведення не підсумовує весь архів без підтвердженого покриття. Виберіть календарний період."));
       }
-    }catch(error){if(current(cycle)&&token===energyNo)summary.replaceChildren(element("h3","","Зведення енергосистеми"),createEmpty("Зведення V2 недоступне",String(error.message||"Повторіть запит.")));}
+    }catch(error){if(current(cycle)&&token===energyNo)summary.replaceChildren(element("h3","","Зведення енергосистеми"),createEmpty("Зведення недоступне",String(error.message||"Повторіть запит.")));}
   }
   selector.addEventListener("change",compare);period.addEventListener("change",report);
   // Counter reports must not compete with the first paint of the time series.

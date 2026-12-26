@@ -43,11 +43,21 @@ function pointCountLabel(result){
   return n+(result.resolution==="extrema"?" відібраних точок графіка":" отриманих записів")+
     (result.truncated?" · вибірка обмежена":"");
 }
+function historyArchiveSwitch(active){
+  const bar=element("nav","history-mode-switch");bar.setAttribute("aria-label","Історія й архів");
+  for(const [route,label] of [["history","Історія"],["archive","Архів"]]){
+    const link=element("a",route===active?"active":"",label);link.href="#/"+route;
+    if(route===active)link.setAttribute("aria-current","page");
+    bar.appendChild(link);
+  }
+  main.appendChild(bar);
+}
 async function renderHistory(cycle, archived) {
   addStatusMessage();
   section((archived ? "Архів вимірювань" : "Історія показників") +
     " · Deye №" + state.selectedSlotNo,
     "Графік і журнал обраного інвертора · час Київ");
+  historyArchiveSwitch("history");
   const available = state.verified;
   if (!available.length) {
     main.appendChild(createEmpty("Немає збережених сигналів",
@@ -171,6 +181,7 @@ async function renderHistory(cycle, archived) {
 
 async function renderArchive(cycle) {
   section("Архів","Вимірювання за вибраний період · час Києва");
+  historyArchiveSwitch("archive");
   const root=panel("Пошук в архіві","");root.className+=" history-workspace archive-workbench";main.appendChild(root);
   const devices=await fetchParallelDevices(cycle);
   if(!current(cycle))return;

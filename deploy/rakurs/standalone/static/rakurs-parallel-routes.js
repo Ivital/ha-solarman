@@ -176,12 +176,12 @@ async function renderEnergyBalance(cycle,host,devices){
     try{
       if(source.value!=="branch-calendar-v1"){
         const scope=source.value,requestedDate=date.value,requestedPeriod=period.value;
-        out.replaceChildren(element("p","subtle","Читання матеріалізованого Rollup V2…"));
+        out.replaceChildren(element("p","subtle","Читання зведеного періоду…"));
         const data=await api("/parallel/site-rollup?"+new URLSearchParams({period:requestedPeriod,date:requestedDate}));
         if(!current(cycle)||token!==revision||!box.open)return;
         const s=data.scenarios?.[scope];
         if(data.schema!=="rakurs-site-daily-rollup-v2"||data.cache!=="persisted_v2"||data.date!==requestedDate||data.period!==requestedPeriod||!s){
-          out.replaceChildren(createEmpty("Rollup V2 недоступний","Дані V1 не підставляються. Перевірте період або стан служби Rollup."));return;
+          out.replaceChildren(createEmpty("Зведений період недоступний","Дані V1 не підставляються. Перевірте період або стан служби Rollup."));return;
         }
         const M=window.RakursV7Model,view=M.siteRollupView(data,scope);
         const fmt=(v)=>v==null?"—":M.formatNumber(v,3)+" кВт·год";
@@ -216,7 +216,7 @@ async function renderEnergyBalance(cycle,host,devices){
         btn.onclick=async()=>{
           if(!reference.value)return;
           const id=++comparisonRevision,referenceDate=reference.value;
-          btn.disabled=true;result.replaceChildren(element("p","subtle","Читання періоду порівняння V2…"));
+          btn.disabled=true;result.replaceChildren(element("p","subtle","Читання періоду порівняння…"));
           try{
             const previous=await api("/parallel/site-rollup?"+new URLSearchParams({period:requestedPeriod,date:referenceDate}));
             if(!current(cycle)||token!==revision||id!==comparisonRevision||!box.open||!compare.isConnected)return;
@@ -227,7 +227,7 @@ async function renderEnergyBalance(cycle,host,devices){
             for(const r of comparison.rows){const tr=element("tr","");for(const v of [r.label,fmt(r.raw),fmt(r.previous),M.formatNumber(r.delta,3),M.formatNumber(r.percent,2)])tr.appendChild(element("td","",v));b.appendChild(tr);}
             add(t,h,b);tableWrap.appendChild(t);
             result.replaceChildren(element("p","subtle","Покриття: "+M.formatNumber(view.coverage,2)+"% / "+M.formatNumber(other.coverage,2)+"%. "+(comparison.comparable?"Порівнювані завершені періоди однакової тривалості та ревізії джерел.":"Різницю не розраховано: потрібні завершені періоди однакової тривалості, повне покриття та однакова ревізія джерел.")),tableWrap);
-          }catch(_){if(current(cycle)&&token===revision&&id===comparisonRevision&&compare.isConnected)result.replaceChildren(createEmpty("Порівняння V2 недоступне","Інші методи обліку не підставляються."));}
+          }catch(_){if(current(cycle)&&token===revision&&id===comparisonRevision&&compare.isConnected)result.replaceChildren(createEmpty("Порівняння недоступне","Інші методи обліку не підставляються."));}
           finally{if(id===comparisonRevision)btn.disabled=false;}
         };
         return;

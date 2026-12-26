@@ -29,6 +29,8 @@
   function create({main,state,api,current,addStatusMessage,section,panel,element,add,clear,pretty,time,createEmpty}){
 const groupLabels={"Info":"Ідентифікація","Control":"Керування","Settings":"Налаштування","Grid Parameters":"Параметри мережі","Work Mode":"Режим роботи"};
 function groupLabel(name){return groupLabels[name]||name||"Інше";}
+const settingGroups=new Set(["Control","Settings","Grid Parameters","Work Mode"]);
+function fieldKind(field){const g=field.group_name;return g==="Info"?"ідентифікація":settingGroups.has(g)?"налаштування":"вимірювання";}
 const fieldLabels={
   "Device":"Тип пристрою","Device Modbus Address":"Адреса Modbus","Device Protocol Version":"Версія протоколу",
   "Device Serial Number":"Серійний номер","Device Rated Power":"Номінальна потужність",
@@ -420,7 +422,7 @@ async function renderModbus(cycle) {
         const value = f.value_text !== null && f.value_text !== undefined ?
           ({"Switch enabled":"Дозволено","Switch disabled":"Заборонено","Power on":"Увімкнено","Power off":"Вимкнено"})[f.value_text]||String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
-        [item.localizedGroup, item.localized!==f.field_name&&f.field_name&&f.field_name!=="(unnamed switch)" ? item.localized+" · "+f.field_name : item.localized,
+        [item.localizedGroup+" · "+fieldKind(f), item.localized!==f.field_name&&f.field_name&&f.field_name!=="(unnamed switch)" ? item.localized+" · "+f.field_name : item.localized,
          [item.addresses ? item.addresses+" ("+item.decimalAddresses+")" : "Без адреси",item.binding,item.overlap].filter(Boolean).join(" · "), value, f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
@@ -477,6 +479,14 @@ async function renderRegisterReference(cycle) {
       totals.appendChild(tile);
     }
     root.appendChild(totals);
+    const gaps=data.entries.filter(e=>e.origin==="document_only").map(e=>e.address).sort((x,y)=>x-y),ranges=[];
+    for(const n of gaps){const last=ranges[ranges.length-1];if(last&&n===last[1]+1)last[1]=n;else ranges.push([n,n]);}
+    if(ranges.length){
+      const gapBox=element("details","register-gaps"),gapHead=element("summary","","Не покрито профілем: "+gaps.length+" з "+data.counts.document_addresses+" адрес документа · "+ranges.length+" діапазонів");
+      gapBox.appendChild(gapHead);
+      gapBox.appendChild(element("p","register-note",ranges.map(r=>r[0]===r[1]?String(r[0]):r[0]+"–"+r[1]).join(", ")));
+      root.appendChild(gapBox);
+    }
     const toolbar = element("div", "register-toolbar");
     const search=element("input","search-field");
     search.type="search";search.placeholder="Адреса, 0xHEX, назва поля, розділ…";

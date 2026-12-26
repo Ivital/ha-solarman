@@ -285,14 +285,14 @@ async function renderJsonlReview(cycle){
   const controls=element("div","settings-fields"),label=element("label","settings-field"),picker=element("input","");
   picker.type="file";picker.accept=".jsonl,.csv,.xlsx";picker.setAttribute("aria-label","Вибрати файл");
   add(label,element("span","","CSV або JSONL до 20 МіБ · XLSX до 5 МіБ"),picker);controls.appendChild(label);box.appendChild(controls);
-  const batchLog=panel("Останні імпорти в MySQL","Час запису в UTC · до 20 файлів");
+  const batchLog=panel("Останні імпорти в MySQL","Київський час · до 20 файлів");
   const batches=element("div","");batchLog.appendChild(batches);
   async function refreshImports(){
     try{
       const data=await api("/jsonl-intake/imports");
       if(!current(cycle))return;
       batches.replaceChildren();
-      for(const b of data.batches)batches.appendChild(element("p","",b.filename+" · "+b.count+" вимірювань · "+b.at));
+      for(const b of data.batches)batches.appendChild(element("p","",b.filename+" · "+b.count+" вимірювань · "+time(b.at)));
       if(!data.batches.length)batches.textContent="Поки немає імпортів.";
     }catch(e){if(current(cycle))batches.textContent=e.message||"Історія недоступна";}
   }
@@ -634,8 +634,8 @@ async function renderSettings(cycle) {
   box.appendChild(pollFields);
   const actions=element("div","settings-fields");
   const button=label=>{const b=element("button","settings-save",label);b.type="button";actions.appendChild(b);return b;};
-  const startButton=button("Увімкнути автоопитування");
-  const stopButton=button("Зупинити опитування");
+  const startButton=button("Увімкнути автоопитування");startButton.classList.add("settings-save-primary");
+  const stopButton=button("Зупинити опитування");stopButton.classList.add("settings-save-danger");
   const onceButton=button("Опитати зараз");
   const saveButton=button("Зберегти інтервал");
   const refreshButton=button("Оновити стан");
@@ -708,7 +708,14 @@ async function renderSettings(cycle) {
     return n;
   }
   startButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:true,interval_seconds:seconds()}}),"Автоматичне опитування дозволено.");
-  stopButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:false,interval_seconds:cfg.interval_seconds}}),"Зупинку запитано; поточний кадр може завершитися.");
+  // Stopping is a two-step action: the first click arms the button for five seconds.
+  let stopArmed=null;const stopLabel=stopButton.textContent;
+  const disarmStop=()=>{clearTimeout(stopArmed);stopArmed=null;stopButton.textContent=stopLabel;};
+  stopButton.onclick=()=>{
+    if(!stopArmed){stopButton.textContent="Підтвердити зупинку";stopArmed=setTimeout(disarmStop,5000);return;}
+    disarmStop();
+    return action(()=>api("/config/polling",{body:{enabled:false,interval_seconds:cfg.interval_seconds}}),"Зупинку запитано; поточний кадр може завершитися.");
+  };
   saveButton.onclick=()=>action(()=>api("/config/polling",{body:{enabled:cfg.enabled,interval_seconds:seconds()}}),"Інтервал збережено.");
   onceButton.onclick=()=>action(()=>api("/config/manual-poll",{body:{device_id:target.value?Number(target.value):null}}),"Разовий цикл поставлено в чергу. Оновіть стан для перевірки результату.");
   refreshButton.onclick=()=>action(async()=>{await refresh();if(current(cycle))interval.value=String(cfg.interval_seconds);},"Стан оновлено.");
@@ -961,7 +968,7 @@ async function renderSystem(cycle) {
   const pane = panel("Єдина MySQL");
   const info = element("div", "kv");
   [
-    ["Сервер", "192.168.5.30"],
+    ["Сервер", status ? "Підключено" : "Недоступний"],
     ["База", "rakurs"],
     ["Джерело", "MySQL"],
     ["Пристрої у базі", status ? status.registered_devices : "—"],

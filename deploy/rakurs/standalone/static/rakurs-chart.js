@@ -182,7 +182,9 @@
    const grids=split?[{left,right,top:23,height:"48%"},{left,right,top:"63%",bottom:64}]:[{left,right:combined?(small?45:54):right,top:23,bottom:64}];
    const spec=timeAxisSpec(origin,last,width,zoom),label=spec.formatter,step=spec.interval;
    const axis=(index,show)=>({type:"value",gridIndex:index,min:0,max:last,interval:step,axisLine:{lineStyle:{color:axisGrid}},axisTick:{show:false},axisLabel:{show,color:ink,formatter:label,hideOverlap:true,fontSize},splitLine:{show:true,lineStyle:{color:axisGrid,opacity:.48}},axisPointer:{show:true,snap:false,label:{show:false}}});
-   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:0,max:100,interval:50}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:ink,fontSize},axisLabel:{color:ink,fontSize,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:axisGrid,type:"dashed",opacity:.58}}});
+   // A battery that stays near full would be a flat line on 0–100 %: zoom the SOC scale to the observed band (never below 50 %).
+   const socValues=present.filter(l=>l.id==="soc").flatMap(l=>l.points.map(p=>p.number)).filter(Number.isFinite),socFloor=socValues.length&&Math.min(...socValues)>=50?Math.min(90,Math.floor(Math.min(...socValues)/10)*10):0;
+   const yAxis=(index,soc)=>({type:"value",gridIndex:combined?0:index,position:combined&&soc?"right":"left",...(soc?{min:socFloor,max:100,interval:(100-socFloor)/2}:{scale:false}),name:soc?"SOC, %":"кВт",nameLocation:"end",nameTextStyle:{color:ink,fontSize},axisLabel:{color:ink,fontSize,formatter:v=>String(v).replace(".",",")},axisLine:{show:false},axisTick:{show:false},splitLine:{lineStyle:{color:axisGrid,type:"dashed",opacity:.58}}});
    const lines=[],markers=[],isolated=[],bridged=[],tails=[];
    for(const l of present){
     const i=l.id==="soc"&&hasPower?1:0,xi=combined?0:i,clr=resolve(l.color);
