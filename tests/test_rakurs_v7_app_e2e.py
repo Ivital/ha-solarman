@@ -3195,7 +3195,7 @@ def run():
                             panel.locator(".load-hour:enabled").click()
                             panel.get_by_role("button",name="Уся доба",exact=False).click()
                             panel.locator(".load-phase").first.wait_for()
-                            assert "Фіксована шкала 0–40 кВт" in panel.inner_text()
+                            assert "Шкала 0–" in panel.inner_text() and "за піком тижня" in panel.inner_text()
                             assert "Повні години тижня: 1 / 168" in panel.inner_text()
                             assert "Нічне базове навантаження" in panel.inner_text()
                             grid_state_panel=panel.locator(".load-grid-state")

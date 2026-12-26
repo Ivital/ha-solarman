@@ -1976,7 +1976,7 @@ function renderEnergyHeatmap(cycle,host,initialMetric,preloadedDevices=null){
       }
       function cellValue(c){
         const value=displayEnergy(c);
-        if(value!==null)return fmt(value);
+        if(value!==null)return pretty(value,1);
         return c.state==="reset"?"↺":c.state==="invalid"?"!":c.state==="future"?"–":"·";
       }
       function cellDescription(c){
@@ -2046,8 +2046,8 @@ async function renderLoadProfile(host,cycle,devices){
     heat.replaceChildren(element("h3","","Максимум 5-хвилинних середніх за годину"));
     const scroll=element("div","load-week-scroll"), grid=element("div","load-heat");
     const lookup=new Map(data.hours.filter(r=>r.peak!=null&&Number.isFinite(Number(r.peak))).map(r=>[r.day+"/"+r.hour,Number(r.peak)]));
-    // Fixed comparative display scale, not an electrical limit or rating.
-    const max=40;
+    // Display scale taken from the week's own peak (at least 5 kW), not an electrical limit or rating.
+    const max=Math.max(5,Math.ceil(Math.max(0,...lookup.values())));
     grid.appendChild(element("span",""));
     for(let h=0;h<24;h++)grid.appendChild(element("span","",String(h).padStart(2,"0")));
     for(const d of data.days){
@@ -2074,7 +2074,7 @@ async function renderLoadProfile(host,cycle,devices){
         if(label)label.title="Повні години: "+row.complete_hours+" / "+row.calendar_hours;
       }
     }
-    add(heat,scroll,element("small","subtle","Фіксована шкала 0–"+max+" кВт (вище — насичення кольору; значення не обрізаються) · штрихування — немає повної години."));
+    add(heat,scroll,element("small","subtle","Шкала 0–"+max+" кВт за піком тижня (значення не обрізаються) · штрихування — немає повної години."));
   }
   async function refresh(date,hour=null){
     const token=++revision;
