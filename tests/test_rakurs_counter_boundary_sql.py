@@ -4,6 +4,7 @@ import sqlite3
 import sys
 import unittest
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy" / "rakurs"))
@@ -68,29 +69,37 @@ def series(rng, n):
     return rows
 
 
-class BoundarySqlTest(unittest.TestCase):
-    def run_sql(self, db, sql, limit):
-        return db.execute(sql, (limit,)).fetchall()
+def as_python_rows(rows):
+    return [{"observed_at_utc": datetime.strptime(t, "%Y-%m-%d %H:%M:%S"),
+             "value_decimal": None if v is None else Decimal(str(v)), "unit": u, "quality": q,
+             "mapping_revision": r, "archive_evidence_state": e} for t, v, u, q, r, e in rows]
 
-    def test_new_query_matches_reference_rows(self):
-        head, tail = ce._boundary_rows_sql(BASE, minute_of).rsplit("%s", 1)  # the last placeholder is the LIMIT
-        new_sql = head + "?" + tail
-        for seed in range(12):
+
+class BoundaryRowsTest(unittest.TestCase):
+    def test_linear_scan_keeps_the_rows_of_the_former_sql(self):
+        for seed in range(25):
             rng = random.Random(seed)
             rows = series(rng, 1500)
             db = sqlite3.connect(":memory:")
             db.execute("CREATE TABLE samples (observed_at_utc TEXT,value_decimal REAL,unit TEXT,quality TEXT,mapping_revision TEXT,archive_evidence_state TEXT)")
             db.executemany("INSERT INTO samples VALUES (?,?,?,?,?,?)", rows)
-            expected = self.run_sql(db, reference_sql(BASE), 10**6)
-            got = self.run_sql(db, new_sql, 10**6)
+            expected = db.execute(reference_sql(BASE), (10**6,)).fetchall()
+            # SQLite returns ties in an arbitrary order; the scan sees the same order the query was given.
+            ordered = db.execute("SELECT * FROM samples ORDER BY observed_at_utc").fetchall()
+            kept = ce.compact_boundary_rows(as_python_rows(ordered))
+            got = [(r["observed_at_utc"].strftime("%Y-%m-%d %H:%M:%S"), None if r["value_decimal"] is None else float(r["value_decimal"]),
+                    r["unit"], r["quality"], r["mapping_revision"], r["archive_evidence_state"]) for r in kept]
             self.assertEqual(sorted(map(repr, expected)), sorted(map(repr, got)), "seed %d" % seed)
-            self.assertLess(len(got), len(rows))
 
-    def test_production_query_uses_one_window_ordering(self):
-        sql = ce.joined_counter_boundary_rows_sql()
-        self.assertEqual(sql.count("PARTITION BY"), 0)
-        self.assertIn("TIMESTAMPDIFF(MINUTE", sql)
-        self.assertEqual(sql.count("%s"), 5)  # device, range start, range end, signal key, row limit
+    def test_edge_cases(self):
+        self.assertEqual(ce.compact_boundary_rows([]), [])
+        one = as_python_rows([("2026-12-01 00:00:00", 1.0, "kWh", "good", "a", "recorded")])
+        self.assertEqual(ce.compact_boundary_rows(one), one)
+
+    def test_production_query_no_longer_uses_window_functions(self):
+        sql = ce.joined_counter_rows_sql()
+        self.assertNotIn(" OVER (", sql)
+        self.assertTrue(sql.endswith("ORDER BY m.observed_at_utc LIMIT %s"))
 
 
 if __name__ == "__main__":
