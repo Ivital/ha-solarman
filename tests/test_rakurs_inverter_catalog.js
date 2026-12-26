@@ -2,7 +2,7 @@
 const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),assert=require("node:assert/strict");
 const context={window:{}};vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../deploy/rakurs/standalone/static/rakurs-equipment-routes.js"),"utf8"),context);
-const {inverterDiagnosticCatalog,equipmentFreshness}=context.window.RakursEquipmentRoutes;
+const {inverterDiagnosticCatalog,equipmentFreshness,inverterDiagnosticMessages}=context.window.RakursEquipmentRoutes;
 const now=Date.parse("2026-12-20T00:00:00Z"),stamp=new Date(now-10000).toISOString();
 const field=(key,kind,addresses,value,over={})=>({key,kind,addresses,value,unit:kind==="power"?"W":null,fc:3,state:"fresh",age_seconds:10,
  age_limit_seconds:key<"p3_0100"?300:120,observed_at_utc:stamp,frame_id:11,poll_id:12,mapping_revision:"a".repeat(64),...over});
@@ -43,4 +43,18 @@ for(const bad of [{fc:4},{addresses:[500]},{active_bits:[0]},{state:"unverified"
 const archived={...data,fields:{...data.fields,p3_0146:{...data.fields.p3_0146,state:"archived",age_seconds:121,observed_at_utc:new Date(now-121000).toISOString()}}};
 assert.equal(equipmentFreshness(inverterDiagnosticCatalog(archived,1).values.inverter_status,true,now),"stale");
 assert.equal(inverterDiagnosticCatalog({...data,fields:{...data.fields,p3_0011:field("p3_0011","count",[22],"0x02")}},1).values.inverter_mppts,undefined);
+// A02: the only alarm recorded on the site (2026-12-08) had raw registers [0, 0x8000]: R554 bit 15,
+// decoded as mask bit 31 = parallel communication quality (Deye protocol, warning word 2 bit 15).
+const alarm=inverterDiagnosticMessages("inverter_alarm",{raw_value:"0x80000000"});
+assert.equal(alarm.length,1);
+assert.match(alarm[0].title,/паралельн/);
+assert.match(alarm[0].detail,/Регістр 554 · біт 15/);
+const first=inverterDiagnosticMessages("inverter_alarm",{raw_value:"0x00000006"}).map(m=>m.title+"|"+m.detail);
+assert.ok(first[0].includes("вентилятора")&&first[0].includes("Регістр 553 · біт 1"));
+assert.ok(first[1].includes("фаз")&&first[1].includes("Регістр 553 · біт 2"));
+const battery=inverterDiagnosticMessages("inverter_alarm",{raw_value:"0x40000000"});
+assert.ok(battery[0].title.includes("АКБ")&&battery[0].detail.includes("Регістр 554 · біт 14"));
+// Fault word 1 is R555 bit 0 (F01), word 4 is R558 (F49..F64).
+assert.ok(inverterDiagnosticMessages("inverter_fault",{raw_value:"0x0000000000000001"})[0].detail.includes("Регістр 555 · біт 0"));
+assert.ok(inverterDiagnosticMessages("inverter_fault",{raw_value:"0x8000000000000000"})[0].detail.includes("Регістр 558 · біт 15"));
 console.log("RAKURS_INVERTER_DIAGNOSTIC_CATALOG_PROVENANCE=PASS");

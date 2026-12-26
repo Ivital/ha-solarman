@@ -43,6 +43,21 @@ class TopologyForecastTests(unittest.TestCase):
             r=self.run_model([row])
             self.assertIsNone(r["estimated_kwh"])
             self.assertTrue(all(t["estimated_kwh"] is None for t in r["hours"][0]["trackers"]))
+    def test_inverter_without_installed_trackers_is_zero_and_does_not_hide_the_system(self):
+        top=copy.deepcopy(self.top)
+        for tracker in top["trackers"]:
+            if tracker["slot"]==2:tracker.update(strings=0,panels_per_string=0,plane=None)
+        hour=f.model(top,self.profile,47.9,33.35,[self.row],self.t,self.t+3600)
+        h=hour["hours"][0]
+        self.assertEqual(h["inverters"][1]["estimated_kwh"],0.0)
+        self.assertIsNotNone(h["inverters"][0]["estimated_kwh"])
+        self.assertEqual(hour["state"],"available")
+        self.assertAlmostEqual(hour["estimated_kwh"],h["inverters"][0]["estimated_kwh"])
+        missing=dict(self.row);del missing["temperature_c"]
+        gap=f.model(top,self.profile,47.9,33.35,[missing],self.t,self.t+3600)["hours"][0]
+        self.assertIsNone(gap["inverters"][0]["estimated_kwh"])
+        self.assertIsNone(gap["estimated_kwh"])
+        self.assertEqual(gap["inverters"][1]["estimated_kwh"],0.0)
     def test_zero_and_invalid_resource(self):
         zero=dict(self.row,ghi_wh_m2=0,bhi_wh_m2=0,dhi_wh_m2=0,bni_wh_m2=0)
         self.assertEqual(self.run_model([zero])["estimated_kwh"],0)
