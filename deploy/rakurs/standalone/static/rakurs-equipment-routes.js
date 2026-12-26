@@ -34,15 +34,17 @@
     inverter_relay:["p3_0148","mask",[552]],inverter_alarm:["p3_0151","mask",[553,554]],
     inverter_fault:["p3_0152","mask",[555,556,557,558]]
   });
-  // Device Alarm spans registers 553-554. Word 553 is the high word in
-  // the combined mask; these labels follow the P3 community decoder and need
-  // model-specific verification before being treated as authoritative.
+  // Device Alarm spans registers 553-554, Device Fault 555-558. The register shown for a bit follows the commissioned
+  // decoder rule (Alarm word order [1,0]: 553 = bits 0-15, 554 = bits 16-31; Fault word order [3,2,1,0]: 555 = bits 0-15
+  // ... 558 = bits 48-63), so the explanation always agrees with how the mask was decoded. The bit labels follow the P3
+  // community decoder and need model-specific verification before being treated as authoritative.
   const INVERTER_WARNING_BITS=Object.freeze({
-    14:{register:554,label:"Втрачено зв’язок із BMS"},
-    15:{register:554,label:"Втрачено зв’язок між паралельними інверторами"},
-    17:{register:553,label:"Попередження вентилятора"},
-    18:{register:553,label:"Неправильне чергування фаз"}
+    14:{label:"Втрачено зв’язок із BMS"},
+    15:{label:"Втрачено зв’язок між паралельними інверторами"},
+    17:{label:"Попередження вентилятора"},
+    18:{label:"Неправильне чергування фаз"}
   });
+  const alarmRegister=bit=>553+Math.floor(bit/16),faultRegister=bit=>555+Math.floor(bit/16);
   // F-code descriptions and operator actions supplied from the inverter manual.
   const INVERTER_FAULT_CODES=Object.freeze({
     F01:["Зворотна полярність входу DC","Перевірити полярність входу сонячних панелей; якщо помилка лишається — звернутися до сервісу."],
@@ -77,14 +79,14 @@
     if(key==="inverter_alarm"){
       const bits=Array.from({length:32},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
       if(!bits.length)return [{title:"Активних попереджень немає."}];
-      return bits.map(bit=>{const item=INVERTER_WARNING_BITS[bit],register=bit>=16?553:554,localBit=bit>=16?bit-16:bit;
-        return item?{title:item.label,detail:"Регістр "+item.register+" · біт "+(item.register===553?bit-16:bit)+" · P3-карта, відповідність цій моделі потребує перевірки."}:
+      return bits.map(bit=>{const item=INVERTER_WARNING_BITS[bit],register=alarmRegister(bit),localBit=bit%16;
+        return item?{title:item.label,detail:"Регістр "+register+" · біт "+localBit+" · P3-карта, відповідність цій моделі потребує перевірки."}:
           {title:"Невідомий прапорець",detail:"Регістр "+register+" · біт "+localBit+" · назву не підтверджено."};});
     }
     const bits=Array.from({length:64},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
     if(!bits.length)return [{title:"Активних помилок немає."}];
     return bits.map(bit=>{const code="F"+String(bit+1).padStart(2,"0"),item=INVERTER_FAULT_CODES[code],
-        register=555+3-Math.floor(bit/16),localBit=bit%16,where="Регістр "+register+" · біт "+localBit+" маски 555–558.";
+        register=faultRegister(bit),localBit=bit%16,where="Регістр "+register+" · біт "+localBit+" маски 555–558.";
       return item?{title:code+" · "+item[0],detail:item[1]+" "+where}:
         {title:code+" · код не описаний у довіднику",detail:where+" Опис і рішення ще не внесені."};});
   }
@@ -151,6 +153,33 @@
   }
   const CURRENT_GRID_REPORTS=new Set(["grid_status","grid_power_factor"]);
   const GEN_COUNTERS=new Set(["generator_energy_today","generator_energy_total","generator_total_hours","generator_day_hours"]);
+  // Office load is the sum of both inverters' Load Consumption, so its energy counters are the sum of both
+  // inverters' own counters. A missing, stale or differently dated slot gives no value, never one slot alone.
+  const LOAD_COUNTERS=new Set(["load_energy_today","load_energy_total"]);
+  async function readLoadCounters(devices){
+    const kyivDay=t=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(t));
+    const bySlot=new Map((devices||[]).map(d=>[Number(d.slot_no),d]));
+    const units=["кВт·год","кВт⋅год","kWh"];
+    const readSlot=async slot=>{
+      const d=bySlot.get(slot);
+      if(!d?.device_key||d.telemetry_error)return null;
+      try{return (await api("/latest?keys="+[...LOAD_COUNTERS].join(",")+"&device="+encodeURIComponent(d.device_key))).values||{};}catch(_error){return null;}
+    };
+    const [first,second]=await Promise.all([readSlot(1),readSlot(2)]);
+    const out={};
+    for(const key of LOAD_COUNTERS){
+      const get=values=>{
+        const r=values?.[key],v=Number(r?.value_decimal);
+        return r?.register_verified===true&&r.ingest_source==="rakurs_verified_decoder"&&r.quality==="good"&&r.value_decimal!=null&&
+          r.value_decimal!==""&&typeof r.value_decimal!=="boolean"&&Number.isFinite(v)&&v>=0&&units.includes(r.unit)&&Number.isFinite(Date.parse(r.observed_at_utc))?r:null;
+      };
+      const a=get(first),b=get(second);
+      if(!a||!b||Math.abs(Date.parse(a.observed_at_utc)-Date.parse(b.observed_at_utc))>120000)continue;
+      if(key==="load_energy_today"&&kyivDay(a.observed_at_utc)!==kyivDay(b.observed_at_utc))continue;
+      out[key]={...a,value_decimal:Number(a.value_decimal)+Number(b.value_decimal),observed_at_utc:null,gen_counter_sum:true,sample_times_utc:[a.observed_at_utc,b.observed_at_utc]};
+    }
+    return out;
+  }
   function generatorCatalog(devices,now=Date.now()){
     const out={},bySlot=new Map((devices||[]).map(d=>[Number(d.slot_no),d]));
     const day=t=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(t));
@@ -304,6 +333,7 @@
   const SHARED_LIVE_KEYS=new Set(["battery_power","battery_current","battery_soc","grid_power","load_power"]);
   function equipmentSourcePolicy(key,sharedRoute){
     if(key.startsWith("generator_"))return GEN_COUNTERS.has(key)?"sum_counters":"master_gen";
+    if(sharedRoute&&LOAD_COUNTERS.has(key))return "sum_counters";
     if(sharedRoute&&SHARED_LIVE_KEYS.has(key))return "system_pair";
     if(sharedRoute&&key.startsWith("bms_"))return "master_bms";
     return sharedRoute?"reference_local":"selected_local";
@@ -2148,8 +2178,8 @@ async function renderLoadProfile(host,cycle,devices){
         const back=element("button","rv7-range","Уся доба · "+date);
         back.type="button";back.onclick=()=>{day.value=date;refresh(date);};tools.appendChild(back);
       }
-      const phases=element("div","load-phases"),stampLabel=element("strong",""),archive=element("button","rv7-range","Відкрити в архіві");
-      archive.type="button";archive.disabled=true;archive.title="Розрахунковий інтервал не є сирим кадром одного Deye.";
+      // The common profile carries one mean power per interval and no phases, so there are no phase bars here.
+      const stampLabel=element("strong","");
       const rawArchive=element("button","rv7-range","Первинні записи · обидва Deye");rawArchive.type="button";rawArchive.disabled=true;rawArchive.title="Відкрити окремі первинні ряди двох інверторів за межами вибраного інтервалу, без підстановки його середньої точки як вимірювання.";
       const comparison=element("button","rv7-range","Зіставити Output / UPS / Load Consumption");
       comparison.type="button";comparison.disabled=true;
@@ -2273,14 +2303,8 @@ async function renderLoadProfile(host,cycle,devices){
             };
           }
         }
-        if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";phases.replaceChildren();rawArchive.disabled=true;rawArchive.onclick=null;return;}
-        stampLabel.textContent=time(f.interval_start)+" — "+time(f.interval_end)+" · фази не підтверджені";
-        const max=Math.max(.001,...f.v.slice(1).map(v=>Math.abs(Number(v))));
-        phases.replaceChildren(...f.v.slice(1).map((v,i)=>{
-          const row=element("div","load-phase"),track=element("span","load-track"),bar=element("i","");
-          bar.style.width=(v==null?0:Math.abs(Number(v))*100/max)+"%";track.appendChild(bar);
-          add(row,element("strong","","L"+(i+1)),track,element("b","",v==null?"—":pretty(Number(v),3)+" кВт"));return row;
-        }));
+        if(!f||f.state!=="full"||f.v[0]==null){stampLabel.textContent="Немає повного інтервалу";rawArchive.disabled=true;rawArchive.onclick=null;return;}
+        stampLabel.textContent=time(f.interval_start)+" — "+time(f.interval_end)+" · середня потужність "+pretty(Number(f.v[0]),2)+" кВт";
         // Navigate to exact interval bounds and two independent source rows.
         // The mean's midpoint is NOT an observed primary-record timestamp.
         const lo=Date.parse(f.interval_start),hi=Date.parse(f.interval_end);
@@ -2297,7 +2321,10 @@ async function renderLoadProfile(host,cycle,devices){
       const points=frames.map(f=>({observed_at_utc:f.t,value_decimal:f.state==="full"?f.v[0]:null,unit:"кВт",quality:f.state==="full"&&f.v[0]!=null?"estimated":"missing",source_kind:"common_interval_mean",interval_start_utc:f.interval_start,interval_end_utc:f.interval_end}));
       const start=hour===null?Date.parse(data.start):Date.parse(frames[0].interval_start);
       const end=hour===null?Date.parse(data.end):Date.parse(frames.at(-1).interval_end);
-      const chart=makeProductChart({lines:[{label:"Спільне навантаження",key:"load_power",points}],unit:"кВт",start,end,band,maxGap:301000,area:true,zoom:true,intervalSelection:true,onSelect:(stamp,ms)=>inspect(ms,stamp)});
+      // Axis starts at zero and always reaches the largest observed value and the top of the corridor.
+      const axisTop=Math.max(1,...valid.map(f=>Number(f.v[0])),...band.map(b=>Number(b.high)).filter(Number.isFinite)),
+            axisMax=Math.ceil(axisTop*1.08*10)/10;
+      const chart=makeProductChart({lines:[{label:"Спільне навантаження",key:"load_power",points}],unit:"кВт",start,end,band,bounds:[0,axisMax],maxGap:301000,area:true,zoom:true,intervalSelection:true,onSelect:(stamp,ms)=>inspect(ms,stamp)});
       if(!chart){body.textContent="Графік спільних інтервалів недоступний.";return;}
       function selectPeak(){chart.showStamp(Date.parse(peak.t),"load_power",peak.t);inspect(Date.parse(peak.t),peak.t);}
       peakButton.onclick=()=>{sharedCursor(peak.t);selectPeak();};
@@ -2305,7 +2332,7 @@ async function renderLoadProfile(host,cycle,devices){
 
       if(band.length){const counts=band.map(b=>b.reference_days).filter(n=>Number.isInteger(n)&&n>=3);body.appendChild(element("small","subtle","Сіра смуга — середні 50 % повних погодинних середніх за попередні 28 днів, окремо для буднів і вихідних."+(counts.length?" Кількість опорних діб на годину: "+Math.min(...counts)+"–"+Math.max(...counts)+".":"")));}
       else body.appendChild(element("small","subtle","Для історичного коридору ще недостатньо сумісних повних годин."));
-      add(body,stampLabel,phases,archive,rawArchive,comparison,comparisonBody,phaseHistory,phaseHistoryBody);
+      add(body,stampLabel,rawArchive,comparison,comparisonBody,phaseHistory,phaseHistoryBody);
       selectPeak();
     }catch(error){if(current(cycle)&&revision===token)body.textContent="Профіль навантаження недоступний.";}
   }
@@ -4066,7 +4093,7 @@ async function renderGroup(groups, title, cycle) {
     renderPvTopology(panes.overview,profile);
     renderPoaScenario(cycle,panes.optimize,profile,archiveDay);
   }
-  let sharedDevice=null,firstEquipmentPanel=null,batteryPassport=null,liveReports={},sharedAnchor=null,projectedValues=null,projectedSlot=null,siteReport=null;
+  let sharedDevice=null,loadCounterDevices=null,firstEquipmentPanel=null,batteryPassport=null,liveReports={},sharedAnchor=null,projectedValues=null,projectedSlot=null,siteReport=null;
   const sharedRoute=["battery","grid","load"].includes(groups[0]);
   if(["battery","grid","load"].includes(groups[0])){
     const grid=groups[0]==="grid",load=groups[0]==="load";
@@ -4076,6 +4103,7 @@ async function renderGroup(groups, title, cycle) {
     const devices=await fetchParallelDevices(cycle,true,grid||load||battery).catch(()=>[]);
     if(!current(cycle))return;
     siteReport=devices.find(d=>Number(d.slot_no)===1)?.site_measurement??null;
+    loadCounterDevices=groups[0]==="load"?devices:null;
     liveReports=sharedLiveReports(devices,state.status?.collector_active===true,Date.now(),root.RakursV7Model,context);
     const reference=sharedReferenceDevice(devices);
     sharedDevice=reference?.device_key||null;
@@ -4137,6 +4165,7 @@ async function renderGroup(groups, title, cycle) {
   if(archive)Object.assign(values,archive.values);
   if(projectedValues)mergeProjectedReports(values,projectedValues,groups,projectedSlot);
   if(genValues){for(const key of Object.keys(projectedMetrics))if(key.startsWith("generator_"))delete values[key];Object.assign(values,genValues);}
+  if(loadCounterDevices){for(const key of LOAD_COUNTERS)delete values[key];Object.assign(values,await readLoadCounters(loadCounterDevices));if(!current(cycle))return;}
   if(latestFailed)message("Частина показників недоступна","Останні значення з MySQL не вдалося отримати повністю.",true);
   if(cellsFailed)message("Комірки АКБ","Покоміркові записи недоступні.",true);
   diagnosticData=await diagnosticPending;
@@ -4215,7 +4244,7 @@ async function renderGroup(groups, title, cycle) {
     if(!pairedHighlight(metric.key))tile.title=sourceLabel(metric.key,record);
     add(tile,element("small","",metric.label),
       element("strong","",valid?formatEquipmentValue(value,record.unit)+" "+(record.unit||""):"—"),
-      element("span","",record?.coordinate_at_utc?"Координата: "+time(record.coordinate_at_utc)+" · "+record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):observed?time(observed):pairedHighlight(metric.key)?"Немає узгодженого пакета":"Немає запису"),
+      element("span","",record?.coordinate_at_utc?"Координата: "+time(record.coordinate_at_utc)+" · "+record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · "):record?.gen_counter_sum?"Сума лічильників Deye №1 + №2 · "+record.sample_times_utc.map((t,i)=>"№"+(i+1)+": "+time(t)).join(" · "):observed?time(observed):pairedHighlight(metric.key)?"Немає узгодженого пакета":"Немає запису"),
       element("small","stored-quality",storedQuality(record)+(stale?" · Неактуальний запис":freshness==="excluded"?" · Не підтверджено як актуальне":"")));
   }
   if(highlight.length){
@@ -4382,11 +4411,17 @@ async function renderGroup(groups, title, cycle) {
           paired=sharedLiveReports(devices,status.status==="fulfilled"&&status.value?.collector_active===true,Date.now(),root.RakursV7Model,context);
           const reference=sharedReferenceDevice(devices);
           nextSite=reference?.device_key===sharedDevice?reference.site_measurement??null:null;
+          if(groups[0]==="load"){for(const key of LOAD_COUNTERS)requested.add(key);}
           // Keep source identity: never read a different inverter for a shared node.
           if(reference&&!reference.telemetry_error&&reference.device_key===sharedDevice&&localKeys.length){
             await readLatest("&device="+encodeURIComponent(sharedDevice));
           }
           if(battery&&reference&&!reference.telemetry_error&&reference.device_key===sharedDevice)mergeProjectedReports(next,reference.values,groups,1);
+          if(groups[0]==="load"){
+            for(const key of LOAD_COUNTERS)delete next[key];
+            Object.assign(next,await readLoadCounters(devices));
+            if(!current(cycle)||!list.isConnected)return;
+          }
         }else{
           if(localKeys.length)await readLatest(pinnedDevice?"&device="+encodeURIComponent(pinnedDevice):"");
           if(wantsGen&&groups.includes("generator")){const devices=await fetchParallelDevices(cycle,true).catch(()=>[]);Object.assign(next,generatorCatalog(devices));}

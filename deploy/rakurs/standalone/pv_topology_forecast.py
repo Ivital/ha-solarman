@@ -76,7 +76,10 @@ def model(topology,profile,latitude,longitude,rows,lo,hi):
                                  "specific_kwh_kwp":specific})
         def total(values):
             return sum(values) if values and all(v is not None for v in values) else None
-        inv=[{"slot":s,"estimated_kwh":total([t["estimated_kwh"] for t in track_values if t["slot"]==s])} for s in (1,2)]
+        # An inverter whose trackers are all documented as not installed produces exactly zero. Missing
+        # weather for an inverter that does have active trackers still stays null, never zero.
+        inv=[{"slot":s,"estimated_kwh":0.0 if not any(t["slot"]==s for t in track_values)
+              else total([t["estimated_kwh"] for t in track_values if t["slot"]==s])} for s in (1,2)]
         system=total([a["estimated_kwh"] for a in inv])
         hours.append({"start_utc":iso(stamp),"end_utc":iso(stamp+3600),"state":"available" if system is not None else "unavailable",
                       "reason":reason,"planes":list(plane_values.values()),"trackers":track_values,"inverters":inv,

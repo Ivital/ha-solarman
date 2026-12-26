@@ -414,22 +414,29 @@
       typeof sample.raw_value!=="string"||!/^0x[0-9a-f]{1,16}$/i.test(sample.raw_value))return null;
    try{return BigInt(sample.raw_value);}catch(_){return null;}
   };
-  let complete=true,alarm=false,first=null;
-  for(const device of inverters){
+  // Masks prove only the absence of reported faults and alarms. They do not prove that an inverter is
+  // running, so a clean result is shown as OK; a missing fault or alarm mask is never read as "none".
+  let complete=true,first=null;
+  const faults=[],alarms=[];
+  for(const [index,device] of inverters.entries()){
+   const slot=Number(String(device.device_key).slice(-1))||index+1;
    const fault=validMask(device.values?.inverter_fault);
    if(fault===null){complete=false;}else{
+    const codes=[];
     for(let bit=0;bit<64;bit++)if((fault&(1n<<BigInt(bit)))!==0n){
      const code="F"+String(bit+1).padStart(2,"0");
+     codes.push(code);
      if(first===null||Number(code.slice(1))<Number(first.slice(1)))first=code;
     }
+    if(codes.length)faults.push("Deye №"+slot+": "+codes.join(", "));
    }
    const warning=validMask(device.values?.inverter_alarm);
-   if(warning!==null&&warning!==0n)alarm=true;
+   if(warning===null){complete=false;}else if(warning!==0n)alarms.push("Deye №"+slot);
   }
-  if(first!==null)return {state:"fault",text:first,description:"Активна помилка інвертора "+first};
-  if(alarm)return {state:"alarm",text:"AL",description:"Активне попередження інвертора"};
-  if(complete)return {state:"on",text:"ON",description:"Помилок інверторів немає"};
-  return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки обох інверторів"};
+  if(first!==null)return {state:"fault",text:first,description:"Активні помилки інверторів — "+faults.join("; ")};
+  if(alarms.length)return {state:"alarm",text:"AL",description:"Активне попередження інвертора — "+alarms.join("; ")};
+  if(complete)return {state:"on",text:"OK",description:"Помилок і попереджень немає. Режим роботи інверторів окремо не підтверджено."};
+  return {state:"unknown",text:"—",description:"Немає свіжих даних про помилки та попередження обох інверторів"};
  }
  function deyeDiagram(snap,onDetails,mobile){
 

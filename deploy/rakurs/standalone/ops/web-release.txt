@@ -1,6 +1,8 @@
-base=e43303e4d1cf424027202c4e70d5ab58ae1299b1
+base=7a48bc704d5e944a3775ed925960f07f60a4549b
+pv_topology_forecast.py
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
 static/rakurs-equipment-routes.js
+static/rakurs-v7.js
 templates/index.html

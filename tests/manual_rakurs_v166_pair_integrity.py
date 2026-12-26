@@ -124,6 +124,7 @@ def reconcile(query, valid, rejected):
 
 
 def handler(web, start, end, target=None):
+    from standalone import archive_modbus_blueprint as archive_modbus_routes
     with web.app.test_request_context("/api/v1/archive/gaps", query_string={
             "start": start.isoformat()+"Z", "end": end.isoformat()+"Z"}):
         response = archive_modbus_routes.archive_gap_report()
