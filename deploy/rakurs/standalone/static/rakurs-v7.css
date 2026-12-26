@@ -2056,3 +2056,7 @@ body[data-route=overview] .rakurs-energy-records .energy-row-select{padding:3px 
 .history-mode-switch{display:inline-flex;gap:2px;margin:0 0 12px;padding:3px;border:1px solid var(--ux-line,#dde4ec);border-radius:10px;background:var(--ux-surface,transparent)}
 .history-mode-switch a{padding:6px 16px;border-radius:8px;color:inherit;text-decoration:none;font-weight:600}
 .history-mode-switch a.active{background:var(--ux-accent,#1a5fd0);color:#fff}
+/* «Імпорт даних» had no nav icon, so the mask fell back to a solid square */
+body[data-theme] .nav a[href="#/jsonl-review"],body[data-theme] .mobile-tabs a[data-route="jsonl-review"],body[data-theme] .mobile-menu-link[data-route="jsonl-review"]{--product-nav-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.65%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%204v11m-4-4l4%204%204-4M4%2019h16%22%2F%3E%3C%2Fsvg%3E")}
+.poa-method-note{margin:6px 0 10px}
+.poa-method-note>summary{cursor:pointer;font-weight:600}
