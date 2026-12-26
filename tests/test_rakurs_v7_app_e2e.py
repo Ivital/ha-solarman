@@ -1508,12 +1508,12 @@ def run():
                 try:
                     page=ctx.new_page()
                     page.goto(base+"/#/inverter",wait_until="load")
-                    catalog=page.locator(".product-metric-catalog")
+                    catalog=page.locator(".product-metric-catalog").first
                     serial=catalog.locator("[data-signal-key=inverter_serial] .metric-reading .number")
-                    page.locator(".equipment-catalog-details > summary").click()
+                    page.locator(".equipment-catalog-details > summary").first.click()
                     serial.wait_for()
                     assert catalog.get_attribute("data-evidence")=="compact"
-                    history=page.locator(".product-equipment-history")
+                    history=page.locator(".product-equipment-history").first
                     assert history.get_attribute("open") is not None
                     page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
                     assert history.get_attribute("data-history-points")=="3"
@@ -1527,7 +1527,7 @@ def run():
                     catalog.locator("[data-signal-key=output_frequency] .equipment-metric-graph").click()
                     page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyKey==='output_frequency'&&document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
                     assert "50 Гц" in history.locator(".equipment-history-stats").inner_text()
-                    page.locator(".equipment-evidence-toggle").click()
+                    page.locator(".equipment-evidence-toggle").first.click()
                     assert catalog.get_attribute("data-evidence")=="full"
                     assert serial.inner_text()=="DEYE-SERIAL-1"
                     assert catalog.locator("[data-signal-key=inverter_mppts] .number").inner_text()=="2"
@@ -1551,30 +1551,40 @@ def run():
                     page.wait_for_function("document.querySelectorAll('[data-gen-history=true] .solar-trackers .product-phase-card').length===3")
                     # A stale shared date is explicit, not the default of a new local chart.
                     page.evaluate("setRange(Date.parse('2026-11-01T00:00:00Z'),Date.parse('2026-11-02T00:00:00Z'))")
-                    picker=page.locator("#device-select")
-                    picker.select_option(D2)
-                    page.wait_for_function("document.querySelector('[data-signal-key=inverter_serial] .number')?.textContent==='DEYE-SERIAL-2'")
-                    assert page.locator(".phase-summary").get_attribute("data-source-slot")=="2"
-                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
-                    assert history.get_by_label("Період обладнання").input_value()=="24"
-                    assert "45 °C" in history.locator(".equipment-history-stats").inner_text()
+                    # Both inverters are shown on one page: no picker, one block per Deye, the generator once.
+                    assert page.locator("#device-context").is_hidden()
+                    # The shared date was set after the first render: re-render so both blocks inherit it.
+                    with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/latest" and parse_qs(urlsplit(r.url).query).get("device")==[D2]):
+                        page.locator("#refresh-data").click()
+                    page.wait_for_function("document.querySelectorAll('.product-metric-catalog').length===2&&document.querySelectorAll('.product-equipment-history').length===2")
+                    assert page.locator(".product-metric-catalog").count()==2
+                    assert page.locator("[data-gen-history=true]").count()==1
+                    page.locator(".equipment-catalog-details > summary").nth(1).click()
+                    page.wait_for_function("document.querySelectorAll('[data-signal-key=inverter_serial] .number')[1]?.textContent==='DEYE-SERIAL-2'")
+                    phases=page.locator(".phase-summary")
+                    assert phases.count()==2
+                    assert phases.nth(0).get_attribute("data-source-slot")=="1" and phases.nth(1).get_attribute("data-source-slot")=="2"
+                    history2=page.locator(".product-equipment-history").nth(1)
+                    page.wait_for_function("document.querySelectorAll('.product-equipment-history')[1]?.dataset.historyState==='available'")
+                    assert history2.get_by_label("Період обладнання").input_value()=="24"
+                    assert "45 °C" in history2.locator(".equipment-history-stats").inner_text()
                     with page.expect_response(lambda r:urlsplit(r.url).path=="/api/v1/history/range" and parse_qs(urlsplit(r.url).query).get("device")==[D2]):
-                        history.get_by_label("Період обладнання").select_option("custom")
-                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='empty'")
-                    assert history.get_attribute("data-history-points")=="0"
-                    history.get_by_role("button",name="Останні 24 години",exact=True).click()
-                    page.wait_for_function("document.querySelector('.product-equipment-history')?.dataset.historyState==='available'")
-                    page.locator(".equipment-catalog-details > summary").click()
-                    page.get_by_label("Доступність параметрів інвертора").select_option("excluded")
+                        history2.get_by_label("Період обладнання").select_option("custom")
+                    page.wait_for_function("document.querySelectorAll('.product-equipment-history')[1]?.dataset.historyState==='empty'")
+                    assert history2.get_attribute("data-history-points")=="0"
+                    history2.get_by_role("button",name="Останні 24 години",exact=True).click()
+                    page.wait_for_function("document.querySelectorAll('.product-equipment-history')[1]?.dataset.historyState==='available'")
+                    page.locator(".equipment-catalog-details > summary").first.click()
+                    page.get_by_label("Доступність параметрів інвертора").first.select_option("excluded")
                     assert catalog.locator("[data-signal-key=power_losses]").is_visible()
                     assert not catalog.locator("[data-signal-key=inverter_serial]").is_visible()
-                    page.get_by_label("Доступність параметрів інвертора").select_option("")
-                    diagnostics=page.locator(".device-diagnostics")
+                    page.get_by_label("Доступність параметрів інвертора").first.select_option("")
+                    diagnostics=page.locator(".device-diagnostics").first
                     diagnostics.locator("summary").click()
                     assert diagnostics.locator("[data-diagnostic-key=p3_0010] .number").inner_text()=="20,000 кВт"
                     assert diagnostics.locator("[data-diagnostic-key=p3_0152] .number").inner_text()=="0x8000000000000001"
                     diagnostics.locator("summary").click()
-                    page.locator(".equipment-catalog-details > summary").click()
+                    page.locator(".equipment-catalog-details > summary").first.click()
                     print("RAKURS_EQUIPMENT_ROLLING_SHARED_HISTORY_AND_LAZY_DETAILS=PASS")
                     for width,height in [(1440,900),(390,844)]:
                         page.set_viewport_size({"width":width,"height":height})
@@ -2722,6 +2732,13 @@ def run():
                         page.reload(wait_until="load")
                         page.wait_for_function("(route) => document.body.dataset.route === route", arg=route)
                         page.wait_for_selector("#content " + selector,timeout=20000)
+                        if route=="inverter":
+                            # Two blocks (one per Deye) are covered by the dedicated inverter test; the generic checks below read the first block.
+                            page.wait_for_function("document.querySelectorAll('.product-metric-catalog').length===2")
+                            assert page.locator("#device-context").is_hidden()
+                            page.evaluate("""()=>{const head=[...document.querySelectorAll('#content .section-header')].find(h=>/Deye №2/.test(h.textContent));
+                              if(!head)throw Error('second inverter block missing');
+                              while(head.nextSibling)head.nextSibling.remove();head.remove();}""")
                         module_requests=page.evaluate("performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>/^\\/static\\/rakurs-(register|event|system|archive|equipment|trend|parallel)-routes\\.js$/.test(p))")
                         expected_module={"modbus":"register","registers":"register","events":"event","system":"system","settings":"system","history":"archive","archive":"archive","pv":"equipment","battery":"equipment","grid":"equipment","load":"equipment","inverter":"equipment","trends":"trend","parallel":"parallel"}.get(route)
                         assert module_requests==([f"/static/rakurs-{expected_module}-routes.js"] if expected_module else []),(route,module_requests)

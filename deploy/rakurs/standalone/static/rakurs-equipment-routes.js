@@ -3708,8 +3708,9 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   return {keys:[...cards.keys()],paint};
 }
 function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,anchor=null,installedMppt=null){
+  const localSlot=Number(state.selectedSlotNo);
   const preferred={pv:["pv_power","pv1_power","pv2_power","pv1_voltage","pv2_voltage","pv1_current","pv2_current"],battery:["battery_soc","battery_soh","battery_power","battery_voltage","battery_temperature","bms_soc","bms_voltage","bms_temperature","bms_current","bms_charge_voltage","bms_charge_current","bms_discharge_current","bms_max_charge_current","bms_max_discharge_current"],grid:["grid_power","grid_frequency","grid_l1_voltage","grid_l2_voltage","grid_l3_voltage","grid_l1_power","grid_l2_power","grid_l3_power","ct1_power","ct2_power","ct3_power","external_ct1_power","external_ct2_power","external_ct3_power","ct1_current","ct2_current","ct3_current"],load:["load_power","load_consumption_l1_power","load_consumption_l2_power","load_consumption_l3_power","load_l1_voltage","load_l2_voltage","load_l3_voltage"],inverter:["inverter_temperature","output_power","output_l1_voltage","output_l2_voltage","output_l3_voltage","output_frequency","output_l1_power","output_l2_power","output_l3_power","output_l1_current","output_l2_current","output_l3_current","generator_total_hours","generator_day_hours"],generator:["generator_total_hours","generator_day_hours"]};
-  const eligible=item=>{if(!item||!known.has(item.key)||item.key.startsWith("generator_")||CURRENT_GRID_REPORTS.has(item.key)||/^bms_\d+_/.test(item.key))return false;const tracker=/^pv([12])_(power|voltage|current)$/.exec(item.key);return !tracker||!installedMppt||installedMppt.has(state.selectedSlotNo+"-"+tracker[1]);};
+  const eligible=item=>{if(!item||!known.has(item.key)||item.key.startsWith("generator_")||CURRENT_GRID_REPORTS.has(item.key)||/^bms_\d+_/.test(item.key))return false;const tracker=/^pv([12])_(power|voltage|current)$/.exec(item.key);return !tracker||!installedMppt||installedMppt.has(localSlot+"-"+tracker[1]);};
   const options=(preferred[groups[0]]||[]).map(key=>items.find(i=>i.key===key)).filter(eligible);
   for(const item of items)if(eligible(item)&&String(item.unit||"").trim()&&!options.some(o=>o.key===item.key))options.push(item);
   if(!options.length)return;
@@ -3747,7 +3748,7 @@ function renderEquipmentHistory(groups,items,known,cycle,sharedDevice,host=main,
     const common=["battery_power","grid_power","load_power"].includes(key)&&["battery","grid","load"].includes(groups[0]);
     const shared=period.value==="custom",active=shared?activeRange():null;
     const hours=Number(period.value),range=active||(common&&Number.isFinite(anchor)?{start:anchor-hours*3600000,end:anchor}:null);
-    const source=common?"Спільний вузол · обидва Deye":localDevice?"Deye №"+(sharedDevice?1:state.selectedSlotNo):"Обладнання";
+    const source=common?"Спільний вузол · обидва Deye":localDevice?"Deye №"+(sharedDevice?1:localSlot):"Обладнання";
     panel.dataset.historyState="loading";panel.dataset.historyPoints="0";panel.dataset.historyKey=key;panel.dataset.historyMode=shared?"shared":"latest";
     info.textContent=source+" · "+(shared?"Спільний інтервал":"Останні записи архіву");
     body.replaceChildren(element("p","subtle","Читання історії…"));reload.disabled=true;
@@ -4087,6 +4088,8 @@ async function renderGroup(groups, title, cycle) {
     genValues=generatorCatalog(devices);
   }
   const inverterSlot=Number(state.selectedSlotNo);
+  // The inverter page renders one block per Deye: pin every read to this block's device, never to the shared selection.
+  const pinnedDevice=inverter&&[1,2].includes(inverterSlot)?(state.selectedDeviceKey||"deye_inverter_"+inverterSlot):null;
   const diagnosticRead=()=>inverter&&[1,2].includes(inverterSlot)?
     api("/device/diagnostics?scope=inverter&device=deye_inverter_"+inverterSlot).catch(()=>null):Promise.resolve(null);
   const diagnosticPending=diagnosticRead();
@@ -4097,7 +4100,7 @@ async function renderGroup(groups, title, cycle) {
   // chunks even if a different request fails. Never start another wave
   // after the operator leaves this route.
   const values = {};
-  const suffix=sharedDevice?"&device="+encodeURIComponent(sharedDevice):"";
+  const suffix=sharedDevice?"&device="+encodeURIComponent(sharedDevice):pinnedDevice?"&device="+encodeURIComponent(pinnedDevice):"";
   const requests=[],checkedKeys=new Set();
   for(let i=0;(!sharedRoute||sharedDevice)&&i<keys.length;i+=24){const batch=keys.slice(i,i+24);requests.push({kind:"latest",keys:batch,path:"/latest?keys="+batch.join(",")+suffix});}
   if(battery&&sharedDevice)requests.unshift({kind:"cells",path:"/bms/cells?scope=modules-v1&device="+encodeURIComponent(sharedDevice)});
@@ -4234,7 +4237,7 @@ async function renderGroup(groups, title, cycle) {
     };identityPaint();
   }
   const summaryLive=!solar?renderTechnicalSummary(groups,values,battery?panes.bms:main,battery?panes.planning:null,batteryPassport,siteReport,context,archive):null;
-  const generatorPaint=inverter?renderGeneratorOverview(technical,genValues):null;
+  const generatorPaint=inverter&&groups.includes("generator")?renderGeneratorOverview(technical,genValues):null;
   const lossesPaint=inverter?renderInverterLossesPanel(technical,diagnosticData,inverterSlot):null;
   const generatorHistory=groups.includes("generator")?renderGeneratorHistory(cycle,technical):null;
   if(solar)technical.appendChild(element("h2","","Останні параметри · Deye №"+state.selectedSlotNo));
@@ -4371,7 +4374,7 @@ async function renderGroup(groups, title, cycle) {
           }
           if(battery&&reference&&!reference.telemetry_error&&reference.device_key===sharedDevice)mergeProjectedReports(next,reference.values,groups,1);
         }else{
-          if(localKeys.length)await readLatest("");
+          if(localKeys.length)await readLatest(pinnedDevice?"&device="+encodeURIComponent(pinnedDevice):"");
           if(wantsGen&&groups.includes("generator")){const devices=await fetchParallelDevices(cycle,true).catch(()=>[]);Object.assign(next,generatorCatalog(devices));}
         }
         if(!current(cycle)||!list.isConnected)return;

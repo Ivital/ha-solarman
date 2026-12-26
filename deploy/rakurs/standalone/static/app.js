@@ -1849,7 +1849,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-12f16ff9d99583fc":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-ef59fa12a8a39b61":key==="system"?"git-e36ad45b21f751a8":key==="archive"?"git-6d04d8b0d1b0c4e8":key==="equipment"?"git-ad27eb731ccd0a68":key==="parallel"?"git-5a7e514e05741916":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-12f16ff9d99583fc":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-ef59fa12a8a39b61":key==="system"?"git-e36ad45b21f751a8":key==="archive"?"git-6d04d8b0d1b0c4e8":key==="equipment"?"git-ef25d701008be63d":key==="parallel"?"git-5a7e514e05741916":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -1883,6 +1883,8 @@ async function renderArchive(cycle){return renderLazyRoute(cycle,"archive","rend
 async function renderTrends(cycle){return renderLazyRoute(cycle,"trends","renderTrends");}
 async function renderParallel(cycle){return renderLazyRoute(cycle,"parallel","renderParallel");}
 async function renderGroup(groups,title,cycle){return renderLazyRoute(cycle,"equipment","renderGroup",groups,title);}
+// Second block on the same page: the lazy wrapper would clear the first one.
+async function renderGroupAppended(groups,title,cycle){const routes=await loadRouteModule("equipment");if(!current(cycle))return;await routes.renderGroup(cycle,groups,title);}
 
 function settingsField(form, label, value, kind = "text", choices = []) {
   const wrap=element("label","settings-field");
@@ -1939,7 +1941,7 @@ async function renderRoute(cycle) {
   buildNav();
   const picker=document.getElementById("device-select");
   const deviceContext=document.getElementById("device-context");
-  if(deviceContext)deviceContext.hidden=!localDeviceRoute(state.route)||!picker||picker.hidden;
+  if(deviceContext)deviceContext.hidden=!localDeviceRoute(state.route)||state.route==="inverter"||!picker||picker.hidden;
   if(picker && picker.childNodes && picker.childNodes.length){
     picker.value=state.selectedDeviceKey || picker.childNodes[0].value;
   }
@@ -2051,7 +2053,23 @@ async function renderRoute(cycle) {
       "Акумулятор і BMS", cycle); break;
     case "grid": await renderGroup(["grid"], "Електромережа", cycle); break;
     case "load": await renderGroup(["load"], "Навантаження", cycle); break;
-    case "inverter": await renderGroup(["inverter", "output", "generator"], "Інвертор і генератор", cycle); break;
+    case "inverter": {
+      // Both inverters on one page: one block per Deye, each pinned to its own device. The generator is a system-wide sum, shown once.
+      const keep={key:state.selectedDeviceKey,slot:state.selectedSlotNo};
+      const devices=await fetchParallelDevices(cycle).catch(()=>[]);
+      if(!current(cycle))break;
+      const keys=new Map(devices.filter(d=>[1,2].includes(Number(d.slot_no))&&d.device_key).map(d=>[Number(d.slot_no),d.device_key]));
+      if(!keys.size){await renderGroup(["inverter","output","generator"],"Інвертор і генератор",cycle);break;}
+      try{
+        let first=true;
+        for(const [slot,key] of [...keys].sort((x,y)=>x[0]-y[0])){
+          if(!current(cycle))break;
+          state.selectedDeviceKey=key;state.selectedSlotNo=slot;
+          await (first?renderGroup:renderGroupAppended)(first?["inverter","output","generator"]:["inverter","output"],"Інвертор і генератор",cycle);first=false;
+        }
+      }finally{state.selectedDeviceKey=keep.key;state.selectedSlotNo=keep.slot;}
+      break;
+    }
     case "parallel": await renderParallel(cycle); break;
     case "trends": await renderTrends(cycle); break;
     case "history": await renderHistory(cycle, false); break;
