@@ -3089,3 +3089,4 @@ body[data-route=overview] .rv7-engineering-section .overview-method-row{order:9}
 body[data-route=overview] .rakurs-energy-records tbody :is(th,td),body[data-route=overview] .rakurs-energy-records tfoot :is(th,td){vertical-align:middle}
 body[data-route=overview] .rakurs-energy-records .data-table td{text-align:center;padding:6px 10px}
 body[data-route=overview] .rakurs-energy-records .energy-row-select{padding:3px 4px}
+.weather-source-warning{margin:8px 0;padding:8px 12px;border:1px solid var(--ux-warn,#b45309);border-left-width:4px;border-radius:8px;background:color-mix(in srgb,var(--ux-warn,#b45309) 8%,var(--ux-surface));color:var(--ux-title);font-size:13px}

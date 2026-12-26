@@ -77,11 +77,11 @@ def run():
                             if route == "inverter" and page.locator(".equipment-catalog-details").count():
                                 catalog=page.locator(".equipment-catalog-details")
                                 if catalog.get_attribute("open") is None:
-                                    catalog.locator("summary").click()
+                                    catalog.locator(":scope > summary").click()
                                 catalog.locator(".product-metric-catalog .metric").first.wait_for(state="visible")
                                 page.locator(".equipment-evidence-toggle").click()
                                 page.locator(".equipment-evidence-toggle").click()
-                                catalog.locator("summary").click()
+                                catalog.locator(":scope > summary").click()
                             if route == "pv":
                                 tabs = page.locator(".solar-tabs")
                                 for label, pane, detail in (
