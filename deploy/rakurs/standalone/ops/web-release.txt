@@ -1,5 +1,6 @@
 base=7a48bc704d5e944a3775ed925960f07f60a4549b
 common_load_profile.py
+parallel_blueprint.py
 pv_topology_forecast.py
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js

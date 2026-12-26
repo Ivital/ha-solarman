@@ -383,7 +383,7 @@ def parallel_snapshot():
             if device is None:
                 continue
             reports = physical_metadata_reports(
-                registered["id"], {"inverter_alarm", "inverter_fault"}
+                registered["id"], {"inverter_alarm", "inverter_fault", "inverter_status"}
             )
             for key, sample in reports.items():
                 annotate_freshness(sample, now)
