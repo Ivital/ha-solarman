@@ -38,11 +38,15 @@
   // decoder rule (Alarm word order [1,0]: 553 = bits 0-15, 554 = bits 16-31; Fault word order [3,2,1,0]: 555 = bits 0-15
   // ... 558 = bits 48-63), so the explanation always agrees with how the mask was decoded. The bit labels follow the P3
   // community decoder and need model-specific verification before being treated as authoritative.
+  // Mask bit n = decoder bit (R553 holds bits 0-15, R554 bits 16-31). Names come from the Deye three-phase
+  // Modbus protocol: warning word 1 (R553) bit 1 fan, bit 2 grid phase; word 2 (R554) bit 14 lithium battery
+  // lost, bit 15 parallel communication quality. Confirmed on the site: the only recorded alarm (2026-12-08)
+  // had raw registers [0,0x8000], i.e. R554 bit 15, with device state 3 (alarm).
   const INVERTER_WARNING_BITS=Object.freeze({
-    14:{label:"Втрачено зв’язок із BMS"},
-    15:{label:"Втрачено зв’язок між паралельними інверторами"},
-    17:{label:"Попередження вентилятора"},
-    18:{label:"Неправильне чергування фаз"}
+    1:{label:"Попередження вентилятора"},
+    2:{label:"Неправильне чергування фаз"},
+    30:{label:"Втрачено зв’язок із літієвою АКБ (BMS)"},
+    31:{label:"Якість зв’язку між паралельними інверторами"}
   });
   const alarmRegister=bit=>553+Math.floor(bit/16),faultRegister=bit=>555+Math.floor(bit/16);
   // F-code descriptions and operator actions supplied from the inverter manual.
@@ -80,7 +84,7 @@
       const bits=Array.from({length:32},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
       if(!bits.length)return [{title:"Активних попереджень немає."}];
       return bits.map(bit=>{const item=INVERTER_WARNING_BITS[bit],register=alarmRegister(bit),localBit=bit%16;
-        return item?{title:item.label,detail:"Регістр "+register+" · біт "+localBit+" · P3-карта, відповідність цій моделі потребує перевірки."}:
+        return item?{title:item.label,detail:"Регістр "+register+" · біт "+localBit+" · за протоколом Deye для трифазних гібридів."}:
           {title:"Невідомий прапорець",detail:"Регістр "+register+" · біт "+localBit+" · назву не підтверджено."};});
     }
     const bits=Array.from({length:64},(_,i)=>i).filter(i=>(mask&(1n<<BigInt(i)))!==0n);
@@ -4456,6 +4460,6 @@ async function renderGroup(groups, title, cycle) {
 }
     return Object.freeze({renderGroup:(cycle,groups,title)=>renderGroup(groups,title,cycle)});
   }
-  root.RakursEquipmentRoutes=Object.freeze({create,moduleArchive,cellMillivolts,stampOrder,currentBatteryReport,equipmentFreshness,batteryCatalogState,moduleCatalogState,bmsComparison,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,inverterDiagnosticCatalog,equipmentHistorySummary,equipmentSourcePolicy,phaseEvidence,phaseResidual,sitePhaseEvidence,sitePhaseMatrix,siteCurrentEvidence,phaseMagnitudeDeviation});
+  root.RakursEquipmentRoutes=Object.freeze({create,inverterDiagnosticMessages,moduleArchive,cellMillivolts,stampOrder,currentBatteryReport,equipmentFreshness,batteryCatalogState,moduleCatalogState,bmsComparison,sharedLiveReports,sharedReferenceDevice,mergeProjectedReports,extendItems,generatorCatalog,inverterDiagnosticCatalog,equipmentHistorySummary,equipmentSourcePolicy,phaseEvidence,phaseResidual,sitePhaseEvidence,sitePhaseMatrix,siteCurrentEvidence,phaseMagnitudeDeviation});
 })(window);
 
