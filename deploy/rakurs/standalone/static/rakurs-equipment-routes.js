@@ -3489,7 +3489,8 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
     const sourceSlot=["grid","load"].includes(type)?1:state.selectedSlotNo;
     const heading=element("h2","","Три фази");heading.title="Локальні фазні вимірювання · Deye №"+sourceSlot;
     box.appendChild(heading);box.dataset.sourceSlot=String(sourceSlot);
-    box.appendChild(element("p","subtle","Локальні фазні вимірювання · Deye №"+sourceSlot+(type==="load"?" · сума обох Deye — на графіку «Офіс» нижче":"")));
+    const phaseSubtitle="Локальні фазні вимірювання · Deye №"+sourceSlot,phaseSubtitleEl=element("p","subtle",phaseSubtitle);
+    box.appendChild(phaseSubtitleEl);
     const grid=element("div","product-phase-grid"),phaseRows=new Map();
     for(let n=1;n<=3;n++){
       const card=element("article","product-phase-card");card.dataset.phase=String(n);card.appendChild(element("h3","","L"+n));
@@ -3524,6 +3525,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
       if(entries.some(x=>x.r))phaseCharts.appendChild(technicalBars(label,entries,["#3b82f6","#e6a23c","#22a879"]));
     }
     phaseCharts.hidden=!phaseCharts.childElementCount;
+    phaseSubtitleEl.textContent=phaseSubtitle;
     diagnostics.replaceChildren();
     if(context){
       root.clearTimeout(phaseExpiry);
@@ -3541,6 +3543,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
           if(o&&Array.isArray(o.phases)&&o.phases.length===3){
             phaseCharts.appendChild(technicalBars("Офіс · сума обох Deye, кВт",o.phases.map((v,i)=>({name:"L"+(i+1),r:Number.isFinite(v)?{value_decimal:v,unit:"кВт"}:null})),["#3b82f6","#e6a23c","#22a879"]));
             phaseCharts.hidden=false;
+            phaseSubtitleEl.textContent=phaseSubtitle+" · сума обох Deye — на графіку «Офіс» нижче";
           }
           line("office",o?"Офіс · оцінка за двома Deye · "+o.phases.map((v,i)=>"L"+(i+1)+" "+kw(v)).join(" · ")+
             " · звіт "+kw(o.total)+" · сума фаз мінус звіт "+kw(o.residual):"Офіс · бракує фазних показів спільного пакета.");
