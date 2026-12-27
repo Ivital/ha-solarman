@@ -2078,6 +2078,7 @@ async function renderLoadProfile(host,cycle,devices){
   let revision=0;
   function drawWeek(data){
     heat.replaceChildren(element("h3","","Максимум 5-хвилинних середніх за годину"));
+    if(data.references_state==="unavailable")heat.appendChild(element("p","subtle","Історичний коридор і тижнева карта тимчасово недоступні; профіль доби показано повністю."));
     const scroll=element("div","load-week-scroll"), grid=element("div","load-heat");
     const lookup=new Map(data.hours.filter(r=>r.peak!=null&&Number.isFinite(Number(r.peak))).map(r=>[r.day+"/"+r.hour,Number(r.peak)])),
           repeatedHours=new Set(data.hours.filter(r=>r.repeated===true).map(r=>r.day+"/"+r.hour));

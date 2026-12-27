@@ -431,9 +431,21 @@ def hourly_balance():
                     LOGGER.warning("Cached hourly balance rejected; reading archive")
             if g.get("read_cache_state")=="materialized_daily_report":
                 g.pop("read_cache_state",None)
+            from .paired_snapshot import physical_pair
+            if physical_pair(parallel_registered_devices()) is None:
+                # An expected registration state, not a server fault.
+                return jsonify({"state":"unavailable","reason":"physical_pair_not_verified","hours":[],
+                                "counter_scope":"branch_gross_sum","aggregation_verified":False})
             report=bounded_counter_profile(day,"day",compare=True,calendar=True,branch_sum=True)
-            previous=bounded_counter_profile(day-timedelta(days=1),"day",compare=True,calendar=True,branch_sum=True) if compare else None
-            return jsonify(serialize(hourly_branch_report(report,previous)))
+            previous=None;comparison_error=None
+            if compare:
+                # The previous day only feeds the comparison; its failure must not remove the current day.
+                try:
+                    previous=bounded_counter_profile(day-timedelta(days=1),"day",compare=True,calendar=True,branch_sum=True)
+                except (TimeoutError,pymysql.MySQLError):
+                    LOGGER.warning("Previous day comparison unavailable")
+                    comparison_error="comparison_read_unavailable"
+            return jsonify(serialize(hourly_branch_report(report,previous,comparison_error)))
         except (TimeoutError,pymysql.MySQLError):
             LOGGER.warning("Branch hourly balance unavailable")
             return jsonify({"state":"unavailable","hours":[],"aggregation_verified":False})

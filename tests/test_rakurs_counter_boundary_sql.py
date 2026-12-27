@@ -76,7 +76,7 @@ def as_python_rows(rows):
 
 
 class BoundaryRowsTest(unittest.TestCase):
-    def test_linear_scan_keeps_the_rows_of_the_former_sql(self):
+    def test_linear_scan_keeps_at_least_the_rows_of_the_former_sql(self):
         for seed in range(25):
             rng = random.Random(seed)
             rows = series(rng, 1500)
@@ -90,7 +90,10 @@ class BoundaryRowsTest(unittest.TestCase):
             got = [(r["observed_at_utc"].strftime("%Y-%m-%d %H:%M:%S"), None if r["value_decimal"] is None else float(r["value_decimal"]),
                     r["unit"], r["quality"], r["mapping_revision"], r["archive_evidence_state"]) for r in kept]
             db.close()
-            self.assertEqual(sorted(map(repr, expected)), sorted(map(repr, got)), "seed %d" % seed)
+            # The scan keeps every row of the former SQL, plus the outer neighbours of tied timestamps (B25).
+            from collections import Counter
+            missing = Counter(map(repr, expected)) - Counter(map(repr, got))
+            self.assertFalse(missing, "seed %d" % seed)
 
     def test_edge_cases(self):
         self.assertEqual(ce.compact_boundary_rows([]), [])

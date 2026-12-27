@@ -152,7 +152,7 @@ def calendar_report(hourly,calendar,*,branch_sum=False):
                 "shared_comparison_semantics":"independent_branch_deltas_not_duplicate_reports"} if branch_sum else {})}
 
 
-def hourly_branch_report(current,previous=None):
+def hourly_branch_report(current,previous=None,comparison_error=None):
     """Use the same calendar ledger for hourly graphs, with no invented meter readings.
 
     Comparisons use fully matched hours in both days, and match local hour
@@ -163,8 +163,17 @@ def hourly_branch_report(current,previous=None):
     zone=ZoneInfo("Europe/Kyiv")
     if current.get("counter_scope")!="branch_gross_sum" or current.get("state") in ("sample_limit","unavailable"):
         return {"state":"unavailable","hours":[],"counter_scope":"branch_gross_sum"}
-    if previous is not None and (previous.get("counter_scope")!="branch_gross_sum" or previous.get("state") in ("sample_limit","unavailable")):
-        return {"state":"unavailable","hours":[],"counter_scope":"branch_gross_sum"}
+    # A failed or missing comparison day must not hide the current day: report it as a comparison state.
+    comparison_state,comparison_reason="not_requested",None
+    if comparison_error is not None:
+        comparison_state,comparison_reason="unavailable",comparison_error
+        previous=None
+    elif previous is not None:
+        if previous.get("counter_scope")!="branch_gross_sum" or previous.get("state") in ("sample_limit","unavailable"):
+            comparison_state,comparison_reason="unavailable",previous.get("state") or "invalid_report"
+            previous=None
+        else:
+            comparison_state="available"
     prior={b["local_key"]:b for b in previous["buckets"]} if previous is not None else {}
     hours=[]
     keys=("pv",*COUNTERS[1:])
@@ -180,7 +189,8 @@ def hourly_branch_report(current,previous=None):
         hours.append({**b,"offset":local.strftime("%z"),"comparison":comparisons})
     return {"hours":hours,"summary":current["summary"],"state":current["state"],
             "counter_scope":"branch_gross_sum","physical_scope_verified":False,
-            "aggregation_verified":False,"prior_day":previous["date"] if previous is not None else None}
+            "aggregation_verified":False,"prior_day":previous["date"] if previous is not None else None,
+            "comparison_state":comparison_state,"comparison_reason":comparison_reason}
 
 
 def hourly_cached_branch_report(current, previous=None):

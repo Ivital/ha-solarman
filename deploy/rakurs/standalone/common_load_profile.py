@@ -274,6 +274,7 @@ def load_profile(open_db,devices,day,*,grid_state=False):
             return {"method":GRID_STATE_METHOD,"state":"unavailable","reason":reason}
     signature=history.get("source_signature")
     records=[]
+    references_state="available"
     if signature:
         started=monotonic()
         db=open_db()
@@ -287,7 +288,13 @@ def load_profile(open_db,devices,day,*,grid_state=False):
                 with db.cursor() as cur:
                     cur.execute("SELECT /*+ MAX_EXECUTION_TIME("+str(min(1500,max(1,int(remaining*1000))))+") */ "+sql[7:],args)
                     return list(cur.fetchall())
-            records=read_records(query,day-timedelta(days=28),day,history["source_cutoff_utc"],signature)
+            import pymysql
+            try:
+                records=read_records(query,day-timedelta(days=28),day,history["source_cutoff_utc"],signature)
+            except (pymysql.MySQLError,TimeoutError,ValueError,KeyError,TypeError,ArithmeticError) as exc:
+                # Historical corridor and week map are optional. The main profile is already read and valid.
+                GRID_LOGGER.warning("Load profile references unavailable: type=%s",type(exc).__name__)
+                references_state="unavailable"
         finally:
             try:
                 db.rollback()
@@ -300,6 +307,7 @@ def load_profile(open_db,devices,day,*,grid_state=False):
             "covered_seconds":history.get("covered_seconds"),
             "coverage_pct":history.get("coverage_pct"),
             "history_origin":history.get("history_origin","direct_mysql"),
+            "references_state":references_state,
             "materialized_buckets":history.get("materialized_buckets",0),
             "materialized_oldest_refresh_utc":history.get("materialized_oldest_refresh_utc"),
             "frames":[{"t":b["start"]+(b["end"]-b["start"])/2,
@@ -313,6 +321,8 @@ GRID_STATE_METHOD="master_voltage_endpoint_full_utc5_v1"
 GRID_STATES=("normal_window","all_low","partial_low","outside_window","unknown")
 GRID_FIELDS={"p3_0162":"V","p3_0163":"V","p3_0164":"V","p3_0169":"Hz"}
 GRID_GAP=timedelta(seconds=45)
+# One validity range for live frames and archive classification (phase vectors use the same 70 Hz limit).
+MAX_VALID_HZ=70
 GRID_LOGGER=logging.getLogger("rakurs.standalone")
 
 
@@ -327,7 +337,7 @@ def voltage_state(values):
             return "unknown"
         a,b,c,hz=(x if type(x) is D else D(str(x)) for x in (a,b,c,hz))
         if not (a.is_finite() and b.is_finite() and c.is_finite() and hz.is_finite()
-                and 0<=a<=400 and 0<=b<=400 and 0<=c<=400 and 0<=hz<=100):
+                and 0<=a<=400 and 0<=b<=400 and 0<=c<=400 and 0<=hz<=MAX_VALID_HZ):
             return "unknown"
     except (ArithmeticError,ValueError,TypeError):
         return "unknown"

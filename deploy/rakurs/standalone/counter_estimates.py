@@ -80,6 +80,11 @@ def compact_boundary_rows(rows):
         return (r["quality"]!="good" or r["archive_evidence_state"]!="recorded"
                 or r["value_decimal"] is None or r["mapping_revision"] is None)
     last=len(rows)-1
+    stamps=[r["observed_at_utc"] for r in rows]
+    # A duplicate timestamp turns the whole tie group into one invalid point, so the segments on
+    # both sides of it are lost. Their outer neighbours must survive, or compaction would
+    # bridge a barrier the full stream does not have.
+    tied=[(i>0 and stamps[i-1]==stamps[i]) or (i<last and stamps[i+1]==stamps[i]) for i in range(len(rows))]
     kept=[]
     for i,r in enumerate(rows):
         if i==0 or i==last:
@@ -88,7 +93,7 @@ def compact_boundary_rows(rows):
         t=r["observed_at_utc"]
         minute=(t-_EPOCH)//_MINUTE
         if ((prev["observed_at_utc"]-_EPOCH)//_MINUTE!=minute or (nxt["observed_at_utc"]-_EPOCH)//_MINUTE!=minute
-                or prev["observed_at_utc"]==t or nxt["observed_at_utc"]==t
+                or tied[i-1] or tied[i] or tied[i+1]
                 or barrier(r) or barrier(prev) or barrier(nxt)
                 or (r["mapping_revision"]!=prev["mapping_revision"])
                 or (r["mapping_revision"]!=nxt["mapping_revision"])
@@ -327,12 +332,19 @@ def balance(report):
             row["state"]="future" if all(r["state"]=="future" for r in ch.values()) else "incomplete"
         out.append(row)
     count=exact_count+estimated_count
-    expected=sum((b["end"]-b["start"]).total_seconds() for b in out)
+    # Coverage is judged against intervals that have already ended; future and
+    # still-running intervals are reported separately, never as missing data.
+    cutoff=report.get("cutoff_utc")
+    elapsed=[b for b in out if cutoff is None or b["end"]<=cutoff]
+    future=[b for b in out if cutoff is not None and b["start"]>=cutoff]
+    expected=sum((b["end"]-b["start"]).total_seconds() for b in elapsed)
     incoming=totals["pv1"]+totals["pv2"]+totals["grid_import_total"]+totals["battery_discharge_total"] if count else None
     outgoing=totals["load_energy_total"]+totals["grid_export_total"]+totals["battery_charge_total"] if count else None
     return {**report,"state":"sample_limit" if report["errors"] else "available" if count else "no_matched_intervals",
             "summary":{"exact_intervals":exact_count,"estimated_intervals":estimated_count,
-                       "matched_intervals":count,"expected_intervals":len(out),"matched_seconds":seconds,
+                       "matched_intervals":count,"expected_intervals":len(elapsed),"calendar_intervals":len(out),
+                       "future_intervals":len(future),"ongoing_intervals":len(out)-len(elapsed)-len(future),
+                       "matched_seconds":seconds,
                        "expected_seconds":expected,"coverage_pct":round(100*seconds/expected,4) if expected else 0,
                        "channels":totals if count else None,"incoming_kwh":incoming,"outgoing_kwh":outgoing,
                        "residual_kwh":incoming-outgoing if count else None},
