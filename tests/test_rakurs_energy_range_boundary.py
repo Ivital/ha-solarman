@@ -15,8 +15,16 @@ END = START + timedelta(days=1)
 MIDNIGHT = datetime(2026, 12, 15, 22)
 NOW = datetime(2026, 12, 16, 18)
 
-def reading(day, value, stamp):
-    return {"day": day, "reading": json.dumps({"value": str(value), "observed_at": stamp.isoformat()})}
+def sample(value, stamp):
+    return json.dumps({"value": str(value), "observed_at": stamp.isoformat()})
+
+
+def reading(day, value, stamp, base=Decimal(1000)):
+    """Day `value` = cumulative total at `stamp` minus the total at Kyiv midnight (`base`)."""
+    midnight = datetime.fromisoformat(day) - timedelta(hours=2)
+    return {"day": day, "reading": sample(base + Decimal(str(value)), stamp),
+            "before_midnight": sample(base, midnight - timedelta(seconds=20)),
+            "after_midnight": sample(base, midnight + timedelta(seconds=10))}
 
 
 class EnergyRangeBoundaryTests(unittest.TestCase):
@@ -29,11 +37,18 @@ class EnergyRangeBoundaryTests(unittest.TestCase):
         sql, params = query.call_args.args
         self.assertNotIn("WITH bounds", sql)
         self.assertNotIn("b.lo", sql)
-        self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"), 2)
-        self.assertEqual(sql.count("ORDER BY m.observed_at_utc DESC LIMIT 1"), 2)
-        self.assertEqual(sql.count("CAST(%s AS DATETIME(6))"), 6)
+        self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"), 6)
+        self.assertEqual(sql.count("ORDER BY m.observed_at_utc DESC LIMIT 1"), 4)
+        self.assertEqual(sql.count("ORDER BY m.observed_at_utc ASC LIMIT 1"), 2)
+        self.assertEqual(sql.count("CAST(%s AS DATETIME(6))"), 14)
+        self.assertEqual(sql.count("signal_key='pv_energy_total'"), 6)
+        self.assertNotIn("pv_energy_today", sql)
+        span = timedelta(hours=6)
+        first_midnight = MIDNIGHT - timedelta(days=1)
         self.assertEqual(params, ("2026-12-15", 2, START, MIDNIGHT, END,
-                                  "2026-12-16", 2, MIDNIGHT, MIDNIGHT+timedelta(days=1), END))
+                                  2, first_midnight, first_midnight-span, 2, first_midnight, first_midnight+span,
+                                  "2026-12-16", 2, MIDNIGHT, MIDNIGHT+timedelta(days=1), END,
+                                  2, MIDNIGHT, MIDNIGHT-span, 2, MIDNIGHT, MIDNIGHT+span))
         self.assertEqual([row["value"] for row in data], [Decimal(0), Decimal("3.5")])
         self.assertEqual([row["state"] for row in data], ["partial", "ongoing"])
         self.assertEqual(data[1]["observed_at_utc"], END)
@@ -60,7 +75,7 @@ class EnergyRangeBoundaryTests(unittest.TestCase):
             data = web.daily_pv_readings(2,start,end,details=True,now=NOW)
         self.assertEqual([r["state"] for r in data],["missing","ongoing","future","future"])
         self.assertEqual([r["value"] for r in data],[None,Decimal(0),None,None])
-        self.assertEqual(len(query.call_args.args[1]),10)
+        self.assertEqual(len(query.call_args.args[1]),22)
         with patch.object(web,"rows",return_value=[reading("2026-12-16",0,END)]):
             self.assertEqual(web.daily_pv_readings(2,START,END),[{"day":"2026-12-16","value":Decimal(0)}])
 
@@ -72,6 +87,7 @@ class EnergyRangeBoundaryTests(unittest.TestCase):
             self.assertEqual(len(data),1)
             self.assertEqual(data[0]["calendar_end"]-data[0]["calendar_start"],timedelta(hours=hours))
             self.assertEqual(query.call_args.args[1][2:5],(start,end+timedelta(microseconds=1),end))
+            self.assertEqual(query.call_args.args[1][6],start)
 
     def test_explicit_range_does_not_scan_full_archive(self):
         url="/api/v1/energy?period=range&start="+START.isoformat()+"Z&end="+END.isoformat()+"Z&daily_details=1"

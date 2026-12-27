@@ -465,9 +465,17 @@ class Handler(BaseHTTPRequestHandler):
                 # Each inverter has its own energy counters; the Office value is their sum.
                 stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
                 second=args.get("device",[""])[0]==D2
-                counters={"load_energy_today":17.5 if second else 12.5,"load_energy_total":1500.0 if second else 1000.0}
-                self.reply({"values":{k:dict(reading(v,"кВт·год",stamp),quality="good",register_verified=True,ingest_source="rakurs_verified_decoder")
-                                      for k,v in counters.items() if k in requested}})
+                # Deye No.2 clears its own daily register all day (observed since 2026-12-23): it must be ignored.
+                # The day is the cumulative total minus the total at Kyiv midnight: 12.5 + 17.5 = 30.
+                from zoneinfo import ZoneInfo
+                kyiv_day=datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).date().isoformat()
+                counters={"load_energy_today":0.1 if second else 12.5,"load_energy_total":1500.0 if second else 1000.0}
+                day_start={"value":"1482.500" if second else "987.500","kyiv_day":kyiv_day,"method":"interpolated_between_samples",
+                           "at_utc":stamp,"before_at_utc":stamp,"after_at_utc":stamp}
+                values={k:dict(reading(v,"кВт·год",stamp),quality="good",register_verified=True,ingest_source="rakurs_verified_decoder")
+                        for k,v in counters.items() if k in requested}
+                if "load_energy_total" in values:values["load_energy_total"]["day_start"]=day_start
+                self.reply({"values":values})
             elif self.server.load_phase_fixture and requested.intersection({"load_power",*(f"load_consumption_l{n}_power" for n in (1,2,3))}):
                 stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
                 def local(value):
@@ -2260,6 +2268,7 @@ def run():
                 counter_tile=live_page.locator('.product-metric-highlight[data-source-policy="sum_counters"]')
                 counter_tile.wait_for(timeout=20000)
                 assert "30" in counter_tile.inner_text() and "Deye №1 + №2" in counter_tile.inner_text()
+                assert "Приріст лічильників" in counter_tile.inner_text() and "12,6" not in counter_tile.inner_text()
                 assert "Лічильники обох Deye" in live_page.locator('.product-metric-catalog [data-signal-key=load_energy_today]').inner_text()
                 assert "1 000" not in counter_tile.inner_text() and "12,5" not in counter_tile.inner_text()
                 print("RAKURS_AUDIT_A01_LOAD_COUNTERS_SUM=PASS")

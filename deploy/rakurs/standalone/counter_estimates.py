@@ -4,9 +4,10 @@ Read each registered stream in an indexed, capped range under a consistent
 snapshot. Full estimates require uninterrupted, valid, nondecreasing
 segments with maximum 120s gap. No interpolation over resets or bad samples.
 """
-from datetime import datetime,timedelta
+from datetime import datetime,timedelta,timezone
 from decimal import Decimal
 from time import monotonic
+from zoneinfo import ZoneInfo
 import re
 from .verified_decode import approved_mapping_revisions
 
@@ -395,3 +396,63 @@ def heatmap(devices,buckets,cutoff,results,errors,metric,members):
                        "estimated_total_kwh":totals["estimated"] if counts.get("estimated") else None,
                        "complete_total_kwh":sum(totals.values()) if counts.get("exact") or counts.get("estimated") else None,
                        "complete_max_kwh":peak},"cells":cells}
+
+
+# Deye daily counters (R526 etc.) are cleared by the inverter itself, on slave Deye No.2 about
+# every hour since 2026-12-23. A daily figure is therefore the cumulative total now minus the
+# total at Kyiv midnight, never the device's own *_today register.
+KYIV=ZoneInfo("Europe/Kyiv")
+DAY_START_MAX_SPAN=timedelta(hours=6)
+
+
+def kyiv_day_start(observed_utc):
+    """(naive UTC instant of Kyiv midnight, ISO Kyiv date) for a naive UTC sample time."""
+    local=observed_utc.replace(tzinfo=timezone.utc).astimezone(KYIV)
+    start=datetime(local.year,local.month,local.day,tzinfo=KYIV)
+    return start.astimezone(timezone.utc).replace(tzinfo=None),local.date().isoformat()
+
+
+def day_start_reading(before,after,start,kyiv_day,max_span=DAY_START_MAX_SPAN):
+    """Cumulative counter at `start` from the last sample not after it and the first one after it.
+
+    before/after are (naive UTC datetime, Decimal) or None. A gap wider than max_span, a decrease
+    (counter reset) or a missing neighbour gives None; a value is never guessed. Inside a gap the
+    counter is interpolated linearly, so the error is bounded by the energy of that gap.
+    """
+    if before is None or after is None:
+        return None
+    (t0,v0),(t1,v1)=before,after
+    if not (t0<=start<t1) or t1-t0>max_span:
+        return None
+    v0,v1=Decimal(v0),Decimal(v1)
+    if not v0.is_finite() or not v1.is_finite() or v0<0 or v1<v0:
+        return None
+    exact=t0==start
+    value=v0 if exact else v0+(v1-v0)*Decimal(str((start-t0).total_seconds()))/Decimal(str((t1-t0).total_seconds()))
+    return {"value":str(value.quantize(Decimal("0.001"))),"at_utc":start.isoformat(),
+            "method":"sample_at_midnight" if exact else "interpolated_between_samples",
+            "before_at_utc":t0.isoformat(),"after_at_utc":t1.isoformat(),"kyiv_day":kyiv_day}
+
+
+DAY_START_SQL_BEFORE=(
+    "SELECT m.observed_at_utc AS at,m.value_decimal AS value FROM rakurs_signals s "
+    "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+    "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc<=%s AND m.observed_at_utc>%s "
+    "WHERE s.signal_key=%s AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+    "AND m.value_decimal IS NOT NULL ORDER BY m.observed_at_utc DESC LIMIT 1")
+DAY_START_SQL_AFTER=(
+    "SELECT m.observed_at_utc AS at,m.value_decimal AS value FROM rakurs_signals s "
+    "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+    "ON m.device_id=%s AND m.signal_id=s.id AND m.observed_at_utc>%s AND m.observed_at_utc<=%s "
+    "WHERE s.signal_key=%s AND m.quality='good' AND m.ingest_source='rakurs_verified_decoder' "
+    "AND m.value_decimal IS NOT NULL ORDER BY m.observed_at_utc ASC LIMIT 1")
+
+
+def day_start_for(one,device_id,signal_key,observed_utc):
+    """Counter value at Kyiv midnight of the day of `observed_utc`, read with two indexed lookups."""
+    start,day=kyiv_day_start(observed_utc)
+    lo,hi=start-DAY_START_MAX_SPAN,start+DAY_START_MAX_SPAN
+    b=one(DAY_START_SQL_BEFORE,(device_id,start,lo,signal_key))
+    a=one(DAY_START_SQL_AFTER,(device_id,start,hi,signal_key))
+    pair=lambda r:None if not r else (r["at"],Decimal(str(r["value"])))
+    return day_start_reading(pair(b),pair(a),start,day)

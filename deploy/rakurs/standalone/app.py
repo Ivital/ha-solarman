@@ -2708,8 +2708,11 @@ def energy_period(anchor, period):
 def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
     """One bounded SQL statement instead of one request per Kyiv calendar day.
 
-    Keep the latest non-NULL actual reading, including zero. The lower and
-    upper limits are exact UTC instants, preserving partial days and DST.
+    A day's PV energy is the latest cumulative pv_energy_total in the day minus
+    the total at Kyiv midnight (interpolated between the neighbouring samples,
+    at most 6 h apart). Deye's own daily register is cleared by the inverter
+    during the day (slave Deye No.2, since 2026-12-23) and is not used.
+    The lower and upper limits are exact UTC instants, preserving partial days and DST.
     """
     zone = ZoneInfo("Europe/Kyiv")
     local = start.replace(tzinfo=timezone.utc).astimezone(zone).replace(
@@ -2733,37 +2736,62 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
     if details and now is None:
         now = datetime.now(timezone.utc).replace(tzinfo=None)
     cutoff = min(anchor, now) if details else anchor
+    from .counter_estimates import DAY_START_MAX_SPAN, day_start_reading
+    span = DAY_START_MAX_SPAN
+    units = "AND s.unit IN ('кВт·год','кВт⋅год','кВт*год','kWh','кВт·г') " if details else ""
+    sample = ("(SELECT JSON_OBJECT('value',CAST(m.value_decimal AS CHAR),"
+              "'observed_at',CAST(m.observed_at_utc AS CHAR)) FROM rakurs_signals s "
+              "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+              "ON m.device_id=%s AND m.signal_id=s.id "
+              "WHERE s.signal_key='pv_energy_total' AND m.quality='good' AND m.value_decimal>=0 "
+              "AND m.ingest_source='rakurs_verified_decoder' " + units)
     statements = []
     params = []
     for day, lower, upper in bounds:
         if lower > cutoff:
             continue
+        midnight = calendar_bounds[day][0]
         statements.append(
-            "SELECT %s AS day,(SELECT JSON_OBJECT('value',CAST(m.value_decimal AS CHAR),"
-            "'observed_at',CAST(m.observed_at_utc AS CHAR)) FROM rakurs_signals s "
-            "STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
-            "ON m.device_id=%s AND m.signal_id=s.id "
-            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
-            + ("AND s.unit IN ('кВт·год','кВт⋅год','кВт*год','kWh','кВт·г') " if details else "") +
+            "SELECT %s AS day," + sample +
             "AND m.observed_at_utc>=CAST(%s AS DATETIME(6)) "
             "AND m.observed_at_utc<CAST(%s AS DATETIME(6)) "
             "AND m.observed_at_utc<=CAST(%s AS DATETIME(6)) "
-            "ORDER BY m.observed_at_utc DESC LIMIT 1) AS reading")
-        params.extend((day, device_id, lower, upper, cutoff))
+            "ORDER BY m.observed_at_utc DESC LIMIT 1) AS reading," + sample +
+            "AND m.observed_at_utc<=CAST(%s AS DATETIME(6)) AND m.observed_at_utc>CAST(%s AS DATETIME(6)) "
+            "ORDER BY m.observed_at_utc DESC LIMIT 1) AS before_midnight," + sample +
+            "AND m.observed_at_utc>CAST(%s AS DATETIME(6)) AND m.observed_at_utc<=CAST(%s AS DATETIME(6)) "
+            "ORDER BY m.observed_at_utc ASC LIMIT 1) AS after_midnight")
+        params.extend((day, device_id, lower, upper, cutoff,
+                       device_id, midnight, midnight - span, device_id, midnight, midnight + span))
     result = rows(" UNION ALL ".join(statements), tuple(params)) if statements else []
-    by_day = {item["day"]: item["reading"] for item in result}
+    by_day = {item["day"]: item for item in result}
     if len(by_day) != len(result) or not set(by_day) <= {d for d, _, _ in bounds}:
         raise ValueError("Invalid daily PV calendar")
+
+    def parsed(raw):
+        if raw is None:
+            return None
+        item = json.loads(raw) if isinstance(raw, str) else raw
+        return datetime.fromisoformat(item["observed_at"]), Decimal(str(item["value"]))
+
     out = []
     for day, lower, upper in bounds:
-        raw = by_day.get(day)
+        item = by_day.get(day) or {}
         value = stamp = None
-        if raw is not None:
-            reading = json.loads(raw) if isinstance(raw, str) else raw
-            value = Decimal(str(reading["value"]))
-            stamp = datetime.fromisoformat(reading["observed_at"])
-            if not value.is_finite() or value < 0 or not lower <= stamp < upper or stamp > cutoff:
+        base = None
+        if item.get("reading") is not None:
+            stamp, total = parsed(item["reading"])
+            if not total.is_finite() or total < 0 or not lower <= stamp < upper or stamp > cutoff:
                 raise ValueError("Invalid daily PV reading")
+            midnight = calendar_bounds[day][0]
+            try:
+                base = day_start_reading(parsed(item.get("before_midnight")), parsed(item.get("after_midnight")), midnight, day)
+            except (ValueError, TypeError, KeyError, ArithmeticError):
+                base = None
+            if base is not None and total >= Decimal(base["value"]):
+                value = total - Decimal(base["value"])
+            else:
+                stamp = None
         if not details:
             if value is not None:
                 out.append(dict(day=day, value=value))
@@ -2775,7 +2803,7 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
             state = "missing"
         out.append(dict(day=day, value=value, observed_at_utc=stamp, state=state,
                         start=lower, end=min(anchor,upper), calendar_start=day_start, calendar_end=day_end,
-                        coverage_verified=False, source="daily_counter_last_report"))
+                        day_start=base, coverage_verified=False, source="total_counter_delta_from_midnight"))
     return out
 def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None):
     """Compare only complete UTC-aligned calendar intervals, not estimated losses."""

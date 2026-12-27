@@ -157,8 +157,10 @@
   }
   const CURRENT_GRID_REPORTS=new Set(["grid_status","grid_power_factor"]);
   const GEN_COUNTERS=new Set(["generator_energy_today","generator_energy_total","generator_total_hours","generator_day_hours"]);
-  // Office load is the sum of both inverters' Load Consumption, so its energy counters are the sum of both
-  // inverters' own counters. A missing, stale or differently dated slot gives no value, never one slot alone.
+  // Office load is the sum of both inverters' Load Consumption. Its energy counters are the sum of both
+  // inverters' own counters, except the daily figure: Deye's own daily register is cleared by the inverter
+  // during the day (slave Deye No.2, since 2026-12-23), so the day is the total now minus the total at Kyiv
+  // midnight. A missing, stale or differently dated slot gives no value, never one slot alone.
   const LOAD_COUNTERS=new Set(["load_energy_today","load_energy_total"]);
   async function readLoadCounters(devices){
     const kyivDay=t=>new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Kyiv",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(t));
@@ -170,17 +172,27 @@
       try{return (await api("/latest?keys="+[...LOAD_COUNTERS].join(",")+"&device="+encodeURIComponent(d.device_key))).values||{};}catch(_error){return null;}
     };
     const [first,second]=await Promise.all([readSlot(1),readSlot(2)]);
+    const get=(values,key)=>{
+      const r=values?.[key],v=Number(r?.value_decimal);
+      return r?.register_verified===true&&r.ingest_source==="rakurs_verified_decoder"&&r.quality==="good"&&r.value_decimal!=null&&
+        r.value_decimal!==""&&typeof r.value_decimal!=="boolean"&&Number.isFinite(v)&&v>=0&&units.includes(r.unit)&&Number.isFinite(Date.parse(r.observed_at_utc))?r:null;
+    };
+    // Energy since Kyiv midnight of this slot's own sample, from its cumulative total.
+    const dayOf=values=>{
+      const t=get(values,"load_energy_total"),s=t?.day_start,base=Number(s?.value),now=Number(t?.value_decimal);
+      if(!t||!s||s.value==null||s.value===""||!Number.isFinite(base)||base<0||s.kyiv_day!==kyivDay(t.observed_at_utc))return null;
+      const day=now-base;
+      return Number.isFinite(day)&&day>=0?{...t,signal_key:"load_energy_today",value_decimal:Math.round(day*1000)/1000,day_start:s}:null;
+    };
     const out={};
     for(const key of LOAD_COUNTERS){
-      const get=values=>{
-        const r=values?.[key],v=Number(r?.value_decimal);
-        return r?.register_verified===true&&r.ingest_source==="rakurs_verified_decoder"&&r.quality==="good"&&r.value_decimal!=null&&
-          r.value_decimal!==""&&typeof r.value_decimal!=="boolean"&&Number.isFinite(v)&&v>=0&&units.includes(r.unit)&&Number.isFinite(Date.parse(r.observed_at_utc))?r:null;
-      };
-      const a=get(first),b=get(second);
+      const today=key==="load_energy_today";
+      const a=today?dayOf(first):get(first,key),b=today?dayOf(second):get(second,key);
       if(!a||!b||Math.abs(Date.parse(a.observed_at_utc)-Date.parse(b.observed_at_utc))>120000)continue;
-      if(key==="load_energy_today"&&kyivDay(a.observed_at_utc)!==kyivDay(b.observed_at_utc))continue;
-      out[key]={...a,value_decimal:Number(a.value_decimal)+Number(b.value_decimal),observed_at_utc:null,gen_counter_sum:true,sample_times_utc:[a.observed_at_utc,b.observed_at_utc]};
+      if(today&&kyivDay(a.observed_at_utc)!==kyivDay(b.observed_at_utc))continue;
+      out[key]={...a,value_decimal:Number(a.value_decimal)+Number(b.value_decimal),observed_at_utc:null,gen_counter_sum:true,
+        ...(today?{day_delta_from_total:true,day_start_sample_times_utc:[a.day_start.after_at_utc,b.day_start.after_at_utc]}:{}),
+        sample_times_utc:[a.observed_at_utc,b.observed_at_utc]};
     }
     return out;
   }
@@ -604,7 +616,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
       const value=calendarValue(row[slot]),capacity=Number(capacities[slot]);
       return "Deye №"+slot+" · "+(value!==null?pretty(value/(specific?capacity:1))+(specific?" кВт·год/кВтₚ":" кВт·год"):"—");
     }).join("     ");
-    const c=coverage[day];if(c)yieldLine.textContent+=" · завершено "+c.completed_hours+"/"+c.calendar_hours+" год · останні добові звіти, не підтверджений інтеграл";
+    const c=coverage[day];if(c)yieldLine.textContent+=" · завершено "+c.completed_hours+"/"+c.calendar_hours+" год · приріст загальних лічильників від 00:00, не підтверджений інтеграл";
   }
   function drawCalendar(){
     cells.replaceChildren();
@@ -640,7 +652,7 @@ async function renderSolarAnalysis(cycle,host,trackerHost,devices,profileRead){
       const result=await api("/solar/calendar?month="+month);
       if(!current(cycle)||rev!==monthRevision)return;
       calendar=result.days||{};capacities=result.kwp||{};coverage=result.coverage||{};
-      note.textContent="Колір — сума останніх добових звітів Deye. Штрихування — пропуски завершених годин. Поточна доба не прирівнюється до завершеної; майбутні дні не є пропусками. Це не перевірений інтеграл енергії.";
+      note.textContent="Колір — сума приростів загальних лічильників PV обох Deye від 00:00. Штрихування — пропуски завершених годин. Поточна доба не прирівнюється до завершеної; майбутні дні не є пропусками. Це не перевірений інтеграл енергії.";
     }catch(error){if(!current(cycle)||rev!==monthRevision)return;note.textContent="Календар недоступний. Оберіть дату для перегляду потужності.";}
     drawCalendar();if(day.startsWith(month))showYield();
   }
@@ -3912,11 +3924,11 @@ function renderBatteryCyclesSummary(host,_devices,passport){
   if(dc.shared_today?.state==="available"){
     const st=dc.shared_today;
     addCard("shared_today","Добові цикли банку · D1 + D2",pretty(Number(st.cycles),3)+" циклів",
-      "Заряд сьогодні: "+pretty(Number(st.charge_kwh),2)+" кВт·год (D1 "+pretty(Number(st.d1_charge_kwh),2)+" + D2 "+pretty(Number(st.d2_charge_kwh),2)+") ÷ "+pretty(nom,2));
+      "Заряд від 00:00 (приріст загальних лічильників): "+pretty(Number(st.charge_kwh),2)+" кВт·год (D1 "+pretty(Number(st.d1_charge_kwh),2)+" + D2 "+pretty(Number(st.d2_charge_kwh),2)+") ÷ "+pretty(nom,2));
   }else if(d1Today||d2Today){
     const only=d1Today||d2Today,slot=d1Today?1:2;
     addCard("p3_0130","Добові цикли · Deye №"+slot,pretty(Number(only.cycles),3)+" циклів",
-      "Заряд "+pretty(Number(only.charge_kwh),2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
+      "Заряд від 00:00 "+pretty(Number(only.charge_kwh),2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
   }
   if(d1Tot){
     addCard("p3_0131_d1","Накопич. цикли · Deye №1",pretty(Number(d1Tot.cycles),2)+" циклів",
@@ -4003,6 +4015,8 @@ function renderGeneratorHistory(cycle,host){
 }
 function storedQuality(record){
   if(!record||(record.value_decimal==null||record.value_decimal==="")&&!(record.metadata_report&&record.raw_value))return "Немає запису";
+  if(record.day_delta_from_total)return "Приріст лічильників Deye №1 + №2 від 00:00";
+  if(record.day_from_total)return "Приріст загального лічильника від 00:00";
   if(record.gen_counter_sum)return "Сума лічильників Deye №1 + №2";
   if(record.master_pair_report)return "Звіт MASTER · узгоджений пакет";
   if(record.paired_estimate)return "Узгоджена сума звітів · не підтверджений підсумок";
