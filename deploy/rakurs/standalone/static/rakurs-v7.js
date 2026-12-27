@@ -1444,6 +1444,12 @@
     });
     legend.appendChild(button);
    }
+   // Mockup legend: the two non-series line styles of the chart are named next to the series.
+   for(const [kind,label] of [["gap","прогалина зв’язку"],["tail","попередній хвіст (поточна хвилина)"]]){
+    const key=h("span","rv7-series-key");key.dataset.key=kind;
+    put(key,h("i","rv7-series-key-mark"),h("span","",label));
+    legend.appendChild(key);
+   }
    chart();
   }
   scope.refreshHistory=next=>{
@@ -1499,15 +1505,29 @@
   statuses.appendChild(linkState);
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.uiTime(snap.updated_at_utc):"");
   statuses.appendChild(statusDate);
+  // Mockup item 6: one strip — freshness state, age and clock, polling state, poll error share.
+  // Green only while the last successful poll is no older than FRESH_DATA_MS.
+  const FRESH_DATA_MS=30000;
   const freshness=h("span","rv7-pill rv7-freshness");freshness.setAttribute("role","status");
+  const freshState=h("span","rv7-freshness-state"),freshAge=h("span","rv7-freshness-age"),freshPoll=h("span","rv7-freshness-poll"),freshErrors=h("span","rv7-freshness-errors");
+  put(freshness,freshState,freshAge,freshPoll,freshErrors);
+  const freshClock=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
   const ageWords=ms=>{const sec=Math.max(0,Math.round(ms/1000));return sec<90?sec+" с тому":sec<5400?Math.round(sec/60)+" хв тому":Math.round(sec/3600)+" год тому";};
   const paintFreshness=()=>{
    const stamp=Date.parse(config.status?.collector?.last_success_utc?String(config.status.collector.last_success_utc).replace(" ","T")+(/[zZ]|[+-]\d\d:?\d\d$/.test(String(config.status.collector.last_success_utc))?"":"Z"):snap.updated_at_utc);
    const share=config.status?.collector?.poll_error_1h;
-   const parts=[];
-   if(Number.isFinite(stamp)){const age=Date.now()-stamp;freshness.dataset.fresh=String(age<=120000);parts.push("Дані оновлено "+ageWords(age));}
-   if(share&&Number.isFinite(Number(share.share_pct)))parts.push("помилок опитування за годину "+M.uiNumber(Number(share.share_pct),2)+"%");
-   freshness.textContent=parts.join(" · ");freshness.hidden=!parts.length;
+   const hasShare=!!share&&Number.isFinite(Number(share.share_pct));
+   if(Number.isFinite(stamp)){
+    const age=Date.now()-stamp,fresh=age<=FRESH_DATA_MS;
+    freshness.dataset.fresh=String(fresh);
+    freshState.textContent=fresh?"Дані свіжі":"Дані застаріли";
+    freshAge.textContent="оновлено "+ageWords(age)+" · "+freshClock.format(new Date(stamp));freshAge.hidden=false;
+   }else{
+    delete freshness.dataset.fresh;freshState.textContent="Немає свіжих даних";freshAge.textContent="";freshAge.hidden=true;
+   }
+   freshPoll.textContent=config.status?.collector?.enabled===false?"Опитування вимкнено":"Опитування активне";
+   freshErrors.textContent=hasShare?"Помилок за годину "+M.uiNumber(Number(share.share_pct),2)+" %":"";freshErrors.hidden=!hasShare;
+   freshness.hidden=!Number.isFinite(stamp)&&!hasShare;
    freshness.title=share?"Запитів за останню годину: "+share.requests+"; невдалих: "+share.failed+". Невдалий запит — таймаут або відмова шлюзу, дані з нього не отримано.":"";
   };
   paintFreshness();scope.ageTimer=root.setInterval(paintFreshness,5000);scope.paintFreshness=paintFreshness;
@@ -1544,7 +1564,7 @@
    const wrapped=h("div","rv7-schema-wrap");
    let displayed=snap;
    const solarTotal=h("span","rv7-solar-total");
-   const autonomy=h("section","rv7-card rv7-autonomy");autonomy.setAttribute("aria-label","Оцінка автономності АКБ");
+   const autonomy=h("section","rv7-card rv7-autonomy");autonomy.setAttribute("aria-label","Автономність АКБ");
    const frameQuality=h("section","rv7-frame-balance");frameQuality.setAttribute("aria-label","Узгодженість поточного кадру");
    const kpis=h("div","rv7-monitor-kpis");
    // Preserve geometry and preferences; publish the five KPI, both SVGs,
@@ -1571,7 +1591,7 @@
     const link=h("a","rv7-link","Налаштування оцінки АКБ");link.href="#/battery";
     const timeText=usable&&estimate.hours!==null?M.uiNumber(estimate.hours,2)+" год":usable&&estimate.state==="charge"?"Триває заряд":usable&&estimate.state==="idle"?"Нульовий розряд":"—";
     const energy=usable?M.uiMetric(estimate.energyKwh,"кВт·год"):"—";
-    const heading=put(h("div","rv7-autonomy-heading"),h("strong","","Оцінка автономності АКБ"),link);
+    const heading=put(h("div","rv7-autonomy-heading"),h("strong","","Автономність АКБ"),link);
     autonomy.replaceChildren(heading,
       put(h("div","rv7-autonomy-metric"),h("small","","Доступна енергія DC до резерву"),h("strong","",energy)),
       put(h("div","rv7-autonomy-metric"),h("small","","За поточного розряду"),h("strong","",timeText)));

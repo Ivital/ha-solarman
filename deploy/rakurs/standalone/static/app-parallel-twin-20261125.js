@@ -453,28 +453,97 @@ function renderOverviewWeather(cycle,host){
         if(Number.isFinite(expiry))overviewWeatherExpiry=setTimeout(()=>{if(active()&&token===revision){panel.dataset.state="stale";status.textContent="Щонайменше одне джерело прогнозу застаріло — оновіть.";panel.querySelector(".overview-weather-days")?.setAttribute("data-stale","true");}},Math.max(0,expiry-Date.now()));
       }else if(model.state==="stale")panel.appendChild(element("p","subtle","Немає актуального прогнозу. Старі показники не підставляються."));
       else panel.appendChild(element("p","subtle","Метеодані або прогноз PV недоступні."));
+      // Forecast archive by date: what was forecast in advance beside the measured counters.
+      // Past hours: the latest issue made at least the chosen lead before the hour.
       const comparison=element("details","overview-forecast-comparison");
-      const summary=element("summary","","Фактична генерація та точність попереднього прогнозу");
+      const summary=element("summary","","Архів прогнозу та фактична генерація");
       const form=element("div","product-analytics-controls"),out=element("div","overview-forecast-comparison-result");
       const date=settingsField(form,"Доба звірки прогнозу (Київ)",localValue(new Date()).slice(0,10),"date");
+      const lead=settingsField(form,"Прогноз, виданий щонайменше за",3,"select",[[1,"1 год"],[3,"3 год"],[6,"6 год"],[12,"12 год"],[24,"24 год"]]);
       const run=element("button","rv7-range","Порівняти");run.type="button";form.appendChild(run);
       let compareRevision=0;
+      const counterWords={full:"",missing:"немає відліків лічильника (обрив зв’язку або живлення)",partial:"відліки лише за частину години",
+        future:"година ще не настала",ongoing:"година триває",unavailable:"архів лічильників недоступний",device_unregistered:"інвертор не зареєстровано",
+        invalid:"непридатні відліки",reset:"скидання лічильника",invalid_window:"непридатне вікно лічильника"};
+      const hourReason=h=>{
+        const reasons=[];
+        if(h.forecast_kwh==null)reasons.push(h.state==="completed"?"немає прогнозу, виданого за "+lead.value+"+ год":"немає прогнозу");
+        const counter=[...new Set(["1","2"].map(s=>h.actual?.[s]?.status).filter(v=>v&&v!=="full"))];
+        for(const c of counter)reasons.push(counterWords[c]||"немає факту");
+        return reasons.join("; ");
+      };
+      const weatherText=h=>{
+        const parts=[];
+        if(h.met){if(h.met.temperature_c!=null)parts.push(M.uiNumber(h.met.temperature_c,1)+" °C");if(h.met.cloud_pct!=null)parts.push("хмарність "+M.uiNumber(h.met.cloud_pct,0)+" %");if(h.met.precipitation_mm)parts.push(M.uiNumber(h.met.precipitation_mm,1)+" мм");}
+        else if(h.pv_weather){if(h.pv_weather.temperature_c!=null)parts.push(M.uiNumber(h.pv_weather.temperature_c,1)+" °C");if(h.pv_weather.ghi_wh_m2!=null)parts.push(M.uiNumber(h.pv_weather.ghi_wh_m2,0)+" Вт·год/м²");}
+        if(h.nasa?.temperature_c!=null)parts.push("факт NASA "+M.uiNumber(h.nasa.temperature_c,1)+" °C");
+        return parts.join(" · ")||"—";
+      };
+      const reasonSummary=(row)=>{
+        const r=row?.unmatched_reasons||{},words=[];
+        if(r.missing)words.push(r.missing+" год без відліків лічильника (обрив зв’язку або живлення)");
+        if(r.partial)words.push(r.partial+" год з відліками лише за частину години");
+        if(r.invalid_window||r.invalid||r.reset)words.push(((r.invalid_window||0)+(r.invalid||0)+(r.reset||0))+" год з непридатними відліками");
+        if(r.device_unregistered)words.push("інвертор не зареєстровано");
+        if(row&&row.completed_hours>row.forecast_hours)words.push((row.completed_hours-row.forecast_hours)+" год без прогнозу, виданого за 3+ год");
+        return words.join("; ");
+      };
       date.onchange=()=>{compareRevision++;run.disabled=false;out.replaceChildren();};
+      lead.onchange=date.onchange;
       run.onclick=async()=>{
         const requested=date.value;if(!requested)return;
-        const owned=++compareRevision;run.disabled=true;out.textContent="Зіставлення завершених годин…";
+        const owned=++compareRevision;run.disabled=true;out.textContent="Зіставлення годин…";
         try{
-          const r=await api("/weather/pv-forecast/accuracy?"+new URLSearchParams({date:requested,period:"day",lead_band:"all",days:"1"}));
+          const [accuracy,archive]=await Promise.allSettled([
+            api("/weather/pv-forecast/accuracy?"+new URLSearchParams({date:requested,period:"day",lead_band:"all",days:"1"})),
+            api("/weather/forecast-archive?"+new URLSearchParams({date:requested,period:"day",lead:lead.value}))]);
           if(!active()||token!==revision||owned!==compareRevision||!comparison.isConnected)return;
           out.replaceChildren();
-          if(r?.state!=="available"){out.textContent="Немає зіставлених завершених годин.";return;}
-          for(const [caption,row] of [["СЕС · спільні години",r.site],...([1,2].map(slot=>["PV №"+slot,r.arrays?.find(a=>a.slot===slot)]))]){
-            if(!row||!Number.isInteger(row.matched_hours)||row.matched_hours<=0)continue;
-            const cell=element("div","overview-forecast-compare-row");
-            add(cell,element("strong","",caption),element("span","","Архів: "+M.uiMetric(row.archive_kwh,"кВт·год")),element("span","","Прогноз: "+M.uiMetric(row.forecast_kwh,"кВт·год")),element("span","","WAPE: "+M.uiMetric(row.wape_pct,"%")),element("small","",row.matched_hours+" зіставлених годин"));out.appendChild(cell);
+          const r=accuracy.status==="fulfilled"?accuracy.value:null;
+          if(r?.state==="available"){
+            for(const [caption,row] of [["СЕС · спільні години",r.site],...([1,2].map(slot=>["PV №"+slot,r.arrays?.find(a=>a.slot===slot)]))]){
+              if(!row||!Number.isInteger(row.matched_hours)||row.matched_hours<=0)continue;
+              const cell=element("div","overview-forecast-compare-row");
+              add(cell,element("strong","",caption),element("span","","Архів: "+M.uiMetric(row.archive_kwh,"кВт·год")),element("span","","Прогноз: "+M.uiMetric(row.forecast_kwh,"кВт·год")),element("span","","WAPE: "+M.uiMetric(row.wape_pct,"%")),element("small","",row.matched_hours+" зіставлених годин"));out.appendChild(cell);
+            }
           }
-          if(!out.childElementCount)out.textContent="Немає зіставлених завершених годин.";
-          else out.appendChild(element("p","overview-profile-description","Лише однакові зіставлені години. WAPE — відносна сума абсолютних похибок; прогноз не є вимірюванням."));
+          const why=[1,2].map(slot=>{const row=r?.arrays?.find(a=>a.slot===slot),text=reasonSummary(row);return text?"PV №"+slot+": "+text:"";}).filter(Boolean);
+          if(!out.childElementCount){
+            const empty=element("p","overview-forecast-empty","Немає зіставлених завершених годин.");out.appendChild(empty);
+          }
+          if(why.length){const reasons=element("p","overview-forecast-reasons","Чому години не зіставлено · "+why.join(" · "));out.appendChild(reasons);}
+          const a=archive.status==="fulfilled"?archive.value:null;
+          if(a&&Array.isArray(a.hours)&&a.hours.length){
+            const table=element("table","overview-forecast-archive-table"),head=element("tr","");
+            for(const title of ["Година","Прогноз, кВт·год","Факт, кВт·год","Різниця","Погода (прогноз)","Чому без порівняння"])head.appendChild(element("th","",title));
+            const thead=element("thead","");thead.appendChild(head);const body=element("tbody","");
+            for(const h of a.hours){
+              const tr=element("tr","");tr.dataset.hourState=h.state;
+              const diff=h.forecast_kwh!=null&&h.actual_kwh!=null?h.forecast_kwh-h.actual_kwh:null;
+              add(tr,element("td","",h.label),element("td","",M.uiNumber(h.forecast_kwh,2)),element("td","",M.uiNumber(h.actual_kwh,2)),
+                element("td","",diff==null?"—":(diff>0?"+":"")+M.uiNumber(diff,2)),element("td","",weatherText(h)),element("td","subtle",hourReason(h)));
+              body.appendChild(tr);
+            }
+            add(table,thead,body);
+            const hasSeries=a.hours.some(h=>h.forecast_kwh!=null||h.actual_kwh!=null);
+            const archiveBlock=element("div","overview-forecast-archive");archiveBlock.dataset.archiveState=a.archive?.state||"unavailable";
+            archiveBlock.appendChild(element("h3","","Прогноз і факт по годинах · "+requested.split("-").reverse().join(".")));
+            if(hasSeries){
+              const point=(h,key)=>({observed_at_utc:new Date(h.start+(String(h.start).endsWith("Z")?"":"Z")).toISOString(),value_decimal:h[key],unit:"кВт·год",quality:"good"});
+              const graph=makeProductChart({lines:[{key:"pv_energy",label:"Факт",color:M.SERIES_COLORS.pv1,points:a.hours.map(h=>point(h,"actual_kwh"))},
+                {key:"pv_energy",label:"Прогноз",color:M.SERIES_COLORS.load,dashed:true,points:a.hours.map(h=>point(h,"forecast_kwh"))}],
+                unit:"кВт·год",start:new Date(a.hours[0].start+"Z").getTime(),end:new Date(a.hours.at(-1).end+"Z").getTime(),sync:false,zoom:false,overviewPresentation:true,label:"Прогноз і факт сонячної генерації по годинах"});
+              if(graph){const plot=element("div","overview-forecast-plot");plot.appendChild(graph);archiveBlock.appendChild(plot);}
+            }
+            const s=a.summary||{};
+            if(s.matched_hours>0)archiveBlock.appendChild(element("p","overview-forecast-archive-summary","Зіставлено "+s.matched_hours+" год · факт "+M.uiMetric(s.actual_kwh,"кВт·год")+" · прогноз "+M.uiMetric(s.forecast_kwh,"кВт·год")+" · WAPE "+M.uiMetric(s.wape_pct,"%")));
+            const scroll=element("div","overview-forecast-archive-scroll");scroll.appendChild(table);archiveBlock.appendChild(scroll);
+            const since=a.archive?.first_pv_issue_utc?"Архів прогнозів веде запис з "+M.uiTime(a.archive.first_pv_issue_utc)+". ":a.archive?.state==="not_started"?"Архів прогнозів ще порожній: запис почнеться з наступного оновлення прогнозу. ":"";
+            archiveBlock.appendChild(element("p","overview-profile-description",since+"Минулі години показують прогноз, виданий щонайменше за "+lead.value+" год до години; майбутні — останній прогноз. Факт — лічильник PV між межовими відліками (до "+M.uiNumber(a.boundary_tolerance_seconds,0)+" с після години)."));
+            out.appendChild(archiveBlock);
+          }
+          if(r?.state==="available")out.appendChild(element("p","overview-profile-description","Лише однакові зіставлені години. WAPE — відносна сума абсолютних похибок; прогноз не є вимірюванням."));
+          if(accuracy.status==="rejected"&&archive.status==="rejected")out.textContent="Зіставлення тимчасово недоступне.";
         }catch(_error){if(active()&&token===revision&&owned===compareRevision)out.textContent="Зіставлення тимчасово недоступне.";}
         finally{if(owned===compareRevision)run.disabled=false;}
       };
@@ -1849,7 +1918,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-12f16ff9d99583fc":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-ef59fa12a8a39b61":key==="system"?"git-e36ad45b21f751a8":key==="archive"?"git-6d04d8b0d1b0c4e8":key==="equipment"?"git-8907226fa50e6bc7":key==="parallel"?"git-5a7e514e05741916":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-12f16ff9d99583fc":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-ef59fa12a8a39b61":key==="system"?"git-e36ad45b21f751a8":key==="archive"?"git-6d04d8b0d1b0c4e8":key==="equipment"?"git-39057a23b06c5627":key==="parallel"?"git-5a7e514e05741916":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

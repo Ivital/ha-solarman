@@ -8,12 +8,12 @@ from unittest.mock import patch
 from deploy.rakurs.standalone import app as app_module
 from deploy.rakurs.standalone.app import app
 
-EXPECTED_ROUTE_COUNT = 99
+EXPECTED_ROUTE_COUNT = 100  # +GET /api/v1/weather/forecast-archive
 DOMAIN_MODULES = (
     "alerts_events", "archive_modbus", "battery", "core", "grid_load",
     "parallel", "weather_pv",
 )
-EXPECTED_DOMAIN_ROUTE_COUNT = 80
+EXPECTED_DOMAIN_ROUTE_COUNT = 81
 
 
 def domain_module(name):

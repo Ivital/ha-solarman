@@ -97,8 +97,9 @@ load_plan(){
     SERVICE_FILES=()
     for entry in "${FILES[@]}"; do
         case "$entry" in
-            alerts_events_blueprint.py|archive_modbus_blueprint.py|battery_blueprint.py|core_blueprint.py|domain_blueprints.py|grid_load_blueprint.py|parallel_blueprint.py|weather_pv_blueprint.py)
-                # Web-only Python modules. All additions must be regular tracked files.
+            alerts_events_blueprint.py|archive_modbus_blueprint.py|battery_blueprint.py|core_blueprint.py|domain_blueprints.py|grid_load_blueprint.py|parallel_blueprint.py|weather_pv_blueprint.py|forecast_archive.py)
+                # Web-only Python modules. forecast_archive.py is shared by the web
+                # and the PV refresh timer from the same /opt/rakurs tree. All additions must be regular tracked files.
                 if ! gituser cat-file -e "$BASE:$PREFIX/$entry" 2>/dev/null; then
                     [[ "$(gituser diff --name-status "$BASE" "$target" -- "$PREFIX/$entry")" == $'A\t'"$PREFIX/$entry" ]]
                     [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
@@ -126,7 +127,7 @@ load_plan(){
                 [[ "$(gituser ls-tree "$target" -- "$PREFIX/$entry" | cut -d' ' -f1)" == 100644 ]]
                 NEW_FILES+=("$entry")
                 continue ;;
-            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_profile.py|pv_forecast.py|pv_topology_forecast.py|temporal_alignment.py|templates/index.html) ;;
+            app.py|jsonl_intake.py|counter_estimates.py|counter_calendar.py|gen_history.py|common_power_history.py|history_cache.py|daily_report_cache.py|verified_decode.py|energy_integral_audit.py|energy_net_analytics.py|common_load_profile.py|paired_snapshot.py|paired_history.py|archive_integrity.py|battery_planning.py|solar_resource.py|pv_profile.py|pv_forecast.py|pv_topology_forecast.py|solar_forecast.py|temporal_alignment.py|templates/index.html) ;;
             counter_boundary_ledger.py|counter_boundary_reader.py)
                 # Existing modules in subsequent releases follow the ordinary
                 # exact M/baseline/backup checks. Additions remain pinned.

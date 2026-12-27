@@ -494,6 +494,15 @@ def cached_forecast(config,now,path=None,fetch=None):
         result.update(updated_at_utc=iso(cached["at"]),retry_at_utc=iso(cached["next"]))
         return result
 
+def archive_issue(result,issued,cycle,config,payload):
+    """Best-effort copy into the append-only forecast archive; never fails a refresh."""
+    import sqlite3
+    from . import forecast_archive
+    try:
+        forecast_archive.record_pv(result,issued,cycle,config,payload)
+    except (OSError,sqlite3.Error,ValueError,TypeError,KeyError):
+        pass
+
 def noaa_refresh(config,path=None,fetch=None):
     """Single autonomous publisher. Retain a still-fresh last good cycle on errors."""
     path=path or CACHE
@@ -532,6 +541,7 @@ def noaa_refresh(config,path=None,fetch=None):
                 while len(json.dumps(cached,separators=(",",":"),allow_nan=False).encode())>MAX_CACHE_BYTES:
                     if len(cached["history"])<=1:raise ValueError("Oversized forecast cache")
                     cached["history"].pop(0)
+                archive_issue(result,issued,cycle,config,payload)
             except HTTPError as exc:
                 cached["refresh_error"]="provider_throttle" if exc.code==429 else "provider_http_error"
                 try:cached["next"]=max(cached["next"],now+int(exc.headers.get("Retry-After","0")))

@@ -1,2 +1,14 @@
-base=7acf57345ef55e1e4cc1128087351ba1dd0b3d51
-counter_estimates.py
+base=3cbda62ffdb164741c5f4d168cb277e1445ffda4
+app.py
+weather_pv_blueprint.py
+pv_forecast.py
+solar_forecast.py
+forecast_archive.py
+static/app-parallel-twin-20261125.js
+static/app-stable-20261124.js
+static/app.js
+static/rakurs-equipment-routes.js
+static/rakurs-overview.bundle.css
+static/rakurs-v7.css
+static/rakurs-v7.js
+templates/index.html

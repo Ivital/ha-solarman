@@ -1486,7 +1486,7 @@ def profile_bounds(day, period):
     return dates
 
 
-def profile_counter_rows(device_id, keys, buckets):
+def profile_counter_rows(device_id, keys, buckets, tolerance=None):
     if not keys or not buckets:
         return []
     # Calendar boundaries are generated server-side; scan only indexed counter
@@ -1495,7 +1495,10 @@ def profile_counter_rows(device_id, keys, buckets):
     bounds = " UNION ALL ".join(
         "SELECT %s AS bucket, CAST(%s AS DATETIME(6)) AS lo, CAST(%s AS DATETIME(6)) AS hi"
         for _ in buckets)
-    params = tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi))
+    # With a tolerance each window also holds the scheduled read just after
+    # its closing boundary (shared with the next window, as exact ones are).
+    extend = tolerance-timedelta(microseconds=1) if tolerance else timedelta(0)
+    params = tuple(x for i,(lo,hi,_,_) in enumerate(buckets) for x in (i,lo,hi+extend))
     marks = ",".join(["%s"]*len(keys))
     return rows(
         "WITH bounds AS ("+bounds+"), ordered AS ("
@@ -1557,7 +1560,23 @@ def calendar_counter_batch_rows(requests, buckets):
     )
 
 
-def profile_reading(row, lo, hi):
+# Scheduled counter boundaries are physical reads taken shortly AFTER the UTC
+# hour (poller: within 15 s; ledger: within 30 s). The label is a schedule,
+# never a measurement time. Forecast/resource comparisons accept the first read
+# inside this window as the boundary and report the actual offsets.
+COUNTER_BOUNDARY_TOLERANCE=timedelta(seconds=30)
+
+
+def boundary_complete(first_at,last_at,lo,hi,tolerance=None):
+    """True when both ends are reads inside [boundary, boundary+tolerance)."""
+    if not isinstance(first_at,datetime) or not isinstance(last_at,datetime):
+        return False
+    if not tolerance:
+        return first_at==lo and last_at==hi
+    return lo<=first_at<lo+tolerance and hi<=last_at<hi+tolerance and first_at<last_at
+
+
+def profile_reading(row, lo, hi, tolerance=None):
     out={"value":None,"status":"missing"}
     if not row:
         return out
@@ -1572,7 +1591,10 @@ def profile_reading(row, lo, hi):
         out["status"]="reset"
     elif row["n"]>=2 and row["last_at"]>row["first_at"]:
         out.update(value=row["closing"]-row["opening"],
-                   status="full" if row["first_at"]==lo and row["last_at"]==hi else "partial")
+                   status="full" if boundary_complete(row["first_at"],row["last_at"],lo,hi,tolerance) else "partial")
+        if tolerance and out["status"]=="full":
+            out["boundary_offsets_seconds"]=[round((row["first_at"]-lo).total_seconds(),3),
+                                             round((row["last_at"]-hi).total_seconds(),3)]
     return out
 
 
@@ -1666,6 +1688,11 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
     cutoff,result,errors=ce.load_estimates(open_db,None,devices,requests,buckets)
     return ce.profile(devices,buckets,cutoff,result,errors,period,day.date().isoformat(),compare)
 BALANCE_CHANNELS=("pv1","pv2",*ENERGY_COUNTERS[1:])
+
+def counter_window_complete(window,lo,hi,tolerance=None):
+    """A complete counter window: exact boundaries, or reads within tolerance after them."""
+    return bool(window) and boundary_complete(window[0],window[1],lo,hi,tolerance)
+
 
 def counter_window(reading):
     if reading.get("status") not in {"full","partial"}:
@@ -2474,7 +2501,17 @@ def hourly_bounds(buckets):
     return lo,hi
 
 
-def hourly_counter_rows(device_id,keys,buckets):
+def hourly_boundary_sql(tolerance):
+    """Previous-hour assignment for shared boundary reads (exact, or within tolerance)."""
+    if not tolerance:
+        return "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)",0
+    tol=int(tolerance/timedelta(microseconds=1))
+    if not 0<tol<=60000000:
+        raise ValueError("Counter boundary tolerance must be within one minute")
+    return "(c.previous_hour=1 AND us>=3600000000 AND MOD(us,3600000000)<"+str(tol)+")",tol
+
+
+def hourly_counter_rows(device_id,keys,buckets,tolerance=None):
     """Indexed hourly range for selected counters, with shared boundary samples.
 
     All supplied buckets must be contiguous one-hour UTC windows. Kyiv DST
@@ -2484,8 +2521,11 @@ def hourly_counter_rows(device_id,keys,buckets):
     if not buckets or not keys:return []
     keys=tuple(dict.fromkeys(keys))
     lo,hi=hourly_bounds(buckets)
-    # Exact UTC hour boundary rows belong to both adjacent hours.
+    # Exact UTC hour boundary rows belong to both adjacent hours. With a
+    # tolerance, so does a read within it after the boundary.
     # Partition by signal id as well as bucket to preserve per-counter resets.
+    shared,tol=hourly_boundary_sql(tolerance)
+    hi=hi+timedelta(microseconds=max(tol-1,0))
     marks=",".join(["%s"]*len(keys))
     return rows(
         "WITH raw AS (SELECT s.id AS sid,s.signal_key,s.unit,"
@@ -2497,8 +2537,7 @@ def hourly_counter_rows(device_id,keys,buckets):
         "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,"
         "sid,signal_key,unit,t,v FROM raw CROSS JOIN "
         "(SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
-        "WHERE (c.previous_hour=0 AND us<%s) OR "
-        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "+shared+"), "
         "ordered AS (SELECT bucket,signal_key,unit,t,v,"
         "LAG(v) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev,"
         "LAG(t) OVER (PARTITION BY bucket,sid ORDER BY t) AS prev_at FROM assigned) "
@@ -2510,7 +2549,7 @@ def hourly_counter_rows(device_id,keys,buckets):
         (lo,device_id,lo,hi,*keys,len(buckets)*3600000000))
 
 
-def hourly_counter_batch_rows(requests,buckets):
+def hourly_counter_batch_rows(requests,buckets,tolerance=None):
     """One round-trip for up to two device-specific indexed counter ranges."""
     if not buckets:return []
     if len(requests)>2 or len({device_id for device_id,_ in requests})!=len(requests):
@@ -2518,6 +2557,8 @@ def hourly_counter_batch_rows(requests,buckets):
     queries=[]
     params=[]
     lo,hi=hourly_bounds(buckets)
+    shared,tol=hourly_boundary_sql(tolerance)
+    hi=hi+timedelta(microseconds=max(tol-1,0))
     for device_id,keys in requests:
         keys=tuple(dict.fromkeys(keys))
         if not keys:continue
@@ -2531,8 +2572,7 @@ def hourly_counter_batch_rows(requests,buckets):
     return rows("WITH raw AS ("+" UNION ALL ".join(queries)+"), "
         "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,device_id,sid,signal_key,unit,t,v "
         "FROM raw CROSS JOIN (SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
-        "WHERE (c.previous_hour=0 AND us<%s) OR "
-        "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)), "
+        "WHERE (c.previous_hour=0 AND us<%s) OR "+shared+"), "
         "ordered AS (SELECT bucket,device_id,signal_key,unit,t,v,"
         "LAG(v) OVER (PARTITION BY bucket,device_id,sid ORDER BY t) AS prev,"
         "LAG(t) OVER (PARTITION BY bucket,device_id,sid ORDER BY t) AS prev_at FROM assigned) "
@@ -2806,8 +2846,12 @@ def daily_pv_readings(device_id, start, anchor, *, details=False, now=None):
                         start=lower, end=min(anchor,upper), calendar_start=day_start, calendar_end=day_end,
                         day_start=base, coverage_verified=False, source="total_counter_delta_from_midnight"))
     return out
-def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None):
-    """Compare only complete UTC-aligned calendar intervals, not estimated losses."""
+def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None,tolerance=None):
+    """Compare only complete UTC-aligned calendar intervals, not estimated losses.
+
+    With a tolerance, a window is complete when both boundary reads fall within
+    it after the scheduled boundary (the poller reads 0-15 s after the hour).
+    """
     arrays={a["slot"]:a for a in params["arrays"]}
     slots={d["slot_no"]:d for d in devices}
     expected=sum(int((hi-lo).total_seconds()//3600) for lo,hi,_,_ in buckets)
@@ -2849,9 +2893,9 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
         calendar_state="completed" if cutoff is None or hi<=cutoff else "future" if lo>=cutoff else "ongoing"
         for slot in (1,2):
             device=slots.get(slot)
-            reading=profile_reading(counters.get((device["id"],i)) if device else None,lo,hi)
+            reading=profile_reading(counters.get((device["id"],i)) if device else None,lo,hi,tolerance)
             window=counter_window(reading)
-            complete=calendar_state=="completed" and reading["status"]=="full" and window is not None and window[:2]==(lo,hi)
+            complete=calendar_state=="completed" and reading["status"]=="full" and counter_window_complete(window,lo,hi,tolerance)
             if complete:
                 observed[slot]=window[2]
                 counter_sums[slot]["hours"]+=hours
@@ -2859,6 +2903,7 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
             model=[potential[t][slot] for t in stamps if t in potential and slot in potential[t]]
             entry={"slot":slot,"counter_status":reading["status"],"resource_hours":len(model),"expected_hours":hours,
                    "state":calendar_state if calendar_state!="completed" else "matched" if complete and len(model)==hours else "counter_incomplete" if not complete else "resource_incomplete",
+                   **({"boundary_offsets_seconds":reading.get("boundary_offsets_seconds")} if tolerance and complete else {}),
                    "archive_kwh":None,"poa_wh_m2":None,"specific_kwh_kwp":None,"scenario_kwh":None}
             if entry["state"]=="matched":
                 entry.update(archive_kwh=float(window[2]),poa_wh_m2=sum(m["poa_wh_m2"] for m in model),
@@ -2883,11 +2928,12 @@ def pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=None
     return {"state":"available" if any(v["hours"] for v in sums.values()) else "no_matched_intervals",
             "source":"CAMS Radiation Service v4.6","temperature_source":"NASA POWER" if params["thermal"] else None,
             "scenario":params,"expected_hours":expected,"physical_efficiency_verified":False,"archive_provenance_verified":False,
+            **({"boundary_tolerance_seconds":tolerance.total_seconds()} if tolerance else {}),
             "arrays":[{"slot":s,"matched":finish(sums[s],s),"common":finish(common[s],s),
                        **({"counter_only":counter_finish(counter_sums[s],s),"common_counter_only":counter_finish(counter_common[s],s)} if cutoff is not None else {})} for s in (1,2)],
             **({"coverage_contract":"completed_intervals_v1","as_of_utc":cutoff,"completed_hours":completed,"ongoing_interval_hours":ongoing,"future_interval_hours":future} if cutoff is not None else {}),
             "buckets":result}
-def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_location=None):
+def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_location=None,tolerance=None):
     """Provisional site totals on the intersection of exact hourly windows.
 
     Same archived forecast issue for both branches, complete counter boundaries,
@@ -2927,7 +2973,7 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_loc
             reject("physical_pair_unverified");continue
         a,b=(index.get(lo) for index in indexed)
         if a is None or b is None:
-            reject("missing_exact_counter_pair");continue
+            reject("missing_counter_pair" if tolerance else "missing_exact_counter_pair");continue
         if any(p.get("max_gap_seconds") is None or not 0<=p["max_gap_seconds"]<=300 for p in (a,b)):
             reject("counter_gap_over_300s");continue
         actual=a["archive_kwh"]+b["archive_kwh"]
@@ -2965,7 +3011,8 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_loc
         "mae_kwh":le/ln if ln else None,"rmse_kwh":sqrt(sum(p["error_kwh"]**2 for p in light)/ln) if ln else None,
         "bias_kwh":(lf-la)/ln if ln else None,"wape_pct":100*le/la if ln and la>0 else None}
     return {"state":"available" if n else "no_matched_hours",
-        "daylight":daylight,"method":"same_issue_exact_hour_pair_counter_estimate_v1","completed_hours":completed,
+        "daylight":daylight,"method":"same_issue_hour_boundary_counter_estimate_v2" if tolerance else "same_issue_exact_hour_pair_counter_estimate_v1","completed_hours":completed,
+        **({"boundary_tolerance_seconds":tolerance.total_seconds()} if tolerance else {}),
         "matched_hours":n,"excluded":excluded,"max_counter_gap_seconds":300,
         "physical_pair_registered":physical_pair,"aggregation_verified":False,"physical_boundary_verified":False,
         "archive_kwh":actual if n else None,"forecast_kwh":forecast if n else None,
@@ -2976,8 +3023,14 @@ def pv_site_accuracy(arrays,buckets,devices,predictions,now,diagnostics,site_loc
         "calibration":calibration,"pairs":pairs}
 
 
-def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all",diagnostics=None,site_location=None):
-    """Only complete measured-archive counter windows and prior forecasts."""
+def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band="all",diagnostics=None,site_location=None,tolerance=None):
+    """Only complete measured-archive counter windows and prior forecasts.
+
+    Unmatched reasons: missing (no counter reads in the hour, e.g. a link or
+    power outage), partial (reads cover only part of the hour), invalid_window,
+    device_unregistered. With a tolerance the scheduled boundary reads taken
+    shortly after the hour close the window; the offsets are reported.
+    """
     from math import sqrt
     slots={d["slot_no"]:d["id"] for d in devices}
     result=[]
@@ -2990,9 +3043,9 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
             pred=predictions.get((slot,start))
             if pred is None:continue
             forecast_hours+=1
-            reading=profile_reading(counters.get((slots.get(slot),i)),lo,hi)
+            reading=profile_reading(counters.get((slots.get(slot),i)),lo,hi,tolerance)
             window=counter_window(reading)
-            if reading["status"]!="full" or not window or window[:2]!=(lo,hi):
+            if reading["status"]!="full" or not counter_window_complete(window,lo,hi,tolerance):
                 reason="device_unregistered" if slot not in slots else reading["status"] if reading["status"]!="full" else "invalid_window"
                 unmatched[reason]=unmatched.get(reason,0)+1
                 continue
@@ -3000,7 +3053,8 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
             pairs.append({"start":lo,"end":hi,"local_key":local_key,"issued_at_utc":datetime.fromtimestamp(pred["issued_at"],timezone.utc).isoformat(),
                           "lead_hours":round((start-pred["issued_at"])/3600,4),
                           "archive_kwh":actual,"forecast_kwh":forecast,"error_kwh":forecast-actual,
-                          "max_gap_seconds":reading.get("max_gap_seconds")})
+                          "max_gap_seconds":reading.get("max_gap_seconds"),
+                          **({"boundary_offsets_seconds":reading.get("boundary_offsets_seconds")} if tolerance else {})})
         n=len(pairs)
         actual=sum(p["archive_kwh"] for p in pairs)
         forecast=sum(p["forecast_kwh"] for p in pairs)
@@ -3015,7 +3069,8 @@ def pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_ba
                        "pairs":pairs})
     return {"state":"available" if any(a["matched_hours"] for a in result) else "no_matched_hours",
             "minimum_lead_hours":3,"lead_band":lead_band,"archive_provenance_verified":False,"arrays":result,
-            "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location)}
+            **({"boundary_tolerance_seconds":tolerance.total_seconds()} if tolerance else {}),
+            "site":pv_site_accuracy(result,buckets,devices,predictions,now,diagnostics or {},site_location,tolerance)}
 # Parallel group: observation only. Do not infer physical wiring from Modbus
 # addresses, and do not sum values across devices until provenance is verified.
 def parallel_registered_devices(read_rows=None):
