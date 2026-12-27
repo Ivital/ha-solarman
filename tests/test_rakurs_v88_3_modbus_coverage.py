@@ -1,4 +1,5 @@
 """V88.3: coverage labels count physical evidence, not catalog or legacy flags."""
+from datetime import timedelta
 import sys
 import unittest
 from pathlib import Path
@@ -156,13 +157,36 @@ class CoverageTests(unittest.TestCase):
                         age_seconds=10, evidence_frame_id=100, evidence_poll_id=200)
         def fake_latest(dev_id, *, field_keys=None):
             self.assertEqual(field_keys, ("p3_0126", "p3_0128"))
-            return [vrow("p3_0126", "6.5"), vrow("p3_0128", "611.7")] if dev_id == 1 else [vrow("p3_0126", "6.4"), vrow("p3_0128", "3861.5")]
+            # Deye No.2 clears its own daily register during the day: 0.1 must not be used.
+            return [vrow("p3_0126", "6.5"), vrow("p3_0128", "611.7")] if dev_id == 1 else [vrow("p3_0126", "0.1"), vrow("p3_0128", "3861.5")]
+        from datetime import datetime as dt
+        midnight = dt(2026, 12, 21, 22)
+        baseline = {1: "605.2", 2: "3855.1"}
+        def fake_one(sql, params):
+            self.assertEqual(params[3], "battery_charge_total")
+            self.assertEqual(params[1], midnight)
+            stamp = midnight - timedelta(seconds=20) if "DESC" in sql else midnight + timedelta(seconds=10)
+            return {"at": stamp, "value": baseline[params[0]]}
         with m.app.test_request_context("/api/v1/battery/profile"), \
              patch.object(bp, "public_profile", return_value=profile), \
              patch.object(m, "parallel_registered_devices", return_value=devices), \
-             patch.object(m, "latest_modbus_fields", side_effect=fake_latest):
+             patch.object(m, "latest_modbus_fields", side_effect=fake_latest), \
+             patch.object(m, "one", side_effect=fake_one):
             res = bat_routes.battery_engineering_profile().get_json()
         dc = res["derived_cycles"]
+        self.assertEqual(dc["slots"]["2"]["p3_0130"]["charge_kwh"], 6.4)
+        self.assertEqual(dc["slots"]["2"]["p3_0130"]["device_daily_register_kwh"], 0.1)
+        self.assertEqual(dc["shared_today"]["source"], "total_counter_delta_from_midnight")
+        self.assertEqual(dc["shared_today"]["kyiv_day"], "2026-12-22")
+        with m.app.test_request_context("/api/v1/battery/profile"), \
+             patch.object(bp, "public_profile", return_value=profile), \
+             patch.object(m, "parallel_registered_devices", return_value=devices), \
+             patch.object(m, "latest_modbus_fields", side_effect=fake_latest), \
+             patch.object(m, "one", return_value=None):
+            gone = bat_routes.battery_engineering_profile().get_json()["derived_cycles"]
+        self.assertIsNone(gone["shared_today"])
+        self.assertEqual(gone["slots"]["2"]["p3_0130"]["state"], "missing")
+        self.assertEqual(gone["slots"]["2"]["p3_0131"]["state"], "available")
         self.assertEqual(dc["method"], "battery_passport_cycles_v1")
         self.assertFalse(dc["actual_capacity_verified"])
         self.assertEqual(dc["shared_today"]["charge_kwh"], 12.9)

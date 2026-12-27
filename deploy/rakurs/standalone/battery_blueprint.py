@@ -10,9 +10,39 @@ from flask import Blueprint, abort, jsonify, request
 blueprint = Blueprint("rakurs_battery_api", __name__)
 
 
+def daily_charge_cycles(one, device_id, daily, total):
+    """Passport cycles for today's charge = battery_charge_total (p3_0128) now minus at Kyiv midnight.
+
+    The device's own daily register stays out of the figure; with no baseline the card is missing.
+    """
+    from .counter_estimates import day_start_for, kyiv_day_start
+    base = dict(daily or {"key": "p3_0130", "unit": "cycles"})
+    missing = {**{k: base.get(k) for k in ("key", "unit", "per_inverter_only", "shared_battery_bank")},
+               "state": "missing", "source": "total_counter_delta_from_midnight"}
+    nominal = base.get("base_kwh") or (total or {}).get("base_kwh")
+    if not total or total.get("state") != "available" or not nominal:
+        return missing
+    try:
+        stamp = total["observed_at_utc"]
+        observed = stamp if isinstance(stamp, datetime) else datetime.fromisoformat(str(stamp))
+        observed = observed.replace(tzinfo=None)
+        start = day_start_for(one, device_id, "battery_charge_total", observed)
+        if not start or start["kyiv_day"] != kyiv_day_start(observed)[1]:
+            return missing
+        charge = Decimal(str(total["charge_kwh"])) - Decimal(start["value"])
+    except (pymysql.MySQLError, TimeoutError, ValueError, TypeError, KeyError, ArithmeticError):
+        return missing
+    if not charge.is_finite() or charge < 0:
+        return missing
+    return {**base, "state": "available", "source": "total_counter_delta_from_midnight",
+            "charge_kwh": round(float(charge), 3), "cycles": round(float(charge) / float(nominal), 4), "base_kwh": float(nominal),
+            "charge_field": "p3_0128", "observed_at_utc": stamp, "kyiv_day": start["kyiv_day"], "day_start": start,
+            "device_daily_register_kwh": base.get("charge_kwh")}
+
+
 def battery_engineering_profile():
     from .battery_profile import public_profile
-    from .app import latest_modbus_fields, modbus_derived_summary, parallel_registered_devices, serialize
+    from .app import latest_modbus_fields, modbus_derived_summary, one, parallel_registered_devices, serialize
     result = public_profile()
     if isinstance(result, dict) and result.get("state") == "configured":
         try:
@@ -27,6 +57,9 @@ def battery_engineering_profile():
             for d in sorted(devices, key=lambda x: x["slot_no"]):
                 recs = latest_modbus_fields(d["id"], field_keys=("p3_0126", "p3_0128"))
                 bat = modbus_derived_summary(recs, d, profile=result).get("battery", {})
+                # Deye's own daily charge register (p3_0126) is cleared by the inverter during the day
+                # (slave Deye No.2, since 2026-12-23): today's charge is the total since Kyiv midnight.
+                bat = dict(bat, p3_0130=daily_charge_cycles(one, d["id"], bat.get("p3_0130"), bat.get("p3_0131")))
                 if bat.get("p3_0130", {}).get("state") == "available" or bat.get("p3_0131", {}).get("state") == "available":
                     slots[str(d["slot_no"])] = {
                         "p3_0130": bat.get("p3_0130"),
@@ -37,10 +70,13 @@ def battery_engineering_profile():
                 c1 = slots.get("1", {}).get("p3_0130")
                 c2 = slots.get("2", {}).get("p3_0130")
                 shared_today = None
-                if c1 and c1.get("state") == "available" and c2 and c2.get("state") == "available" and base_kwh > 0:
+                if (c1 and c1.get("state") == "available" and c2 and c2.get("state") == "available" and base_kwh > 0
+                        and c1.get("kyiv_day") == c2.get("kyiv_day")):
                     sum_chg = round(float(c1["charge_kwh"]) + float(c2["charge_kwh"]), 3)
                     shared_today = {
                         "state": "available",
+                        "kyiv_day": c1.get("kyiv_day"),
+                        "source": "total_counter_delta_from_midnight",
                         "charge_kwh": sum_chg,
                         "d1_charge_kwh": c1["charge_kwh"],
                         "d2_charge_kwh": c2["charge_kwh"],

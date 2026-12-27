@@ -1,5 +1,6 @@
 base=38595528431f61963a55a018ed7263508451aa8f
 app.py
+battery_blueprint.py
 core_blueprint.py
 counter_estimates.py
 static/app-parallel-twin-20261125.js

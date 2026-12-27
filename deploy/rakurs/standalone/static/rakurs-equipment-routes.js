@@ -3924,11 +3924,11 @@ function renderBatteryCyclesSummary(host,_devices,passport){
   if(dc.shared_today?.state==="available"){
     const st=dc.shared_today;
     addCard("shared_today","Добові цикли банку · D1 + D2",pretty(Number(st.cycles),3)+" циклів",
-      "Заряд сьогодні: "+pretty(Number(st.charge_kwh),2)+" кВт·год (D1 "+pretty(Number(st.d1_charge_kwh),2)+" + D2 "+pretty(Number(st.d2_charge_kwh),2)+") ÷ "+pretty(nom,2));
+      "Заряд від 00:00 (приріст загальних лічильників): "+pretty(Number(st.charge_kwh),2)+" кВт·год (D1 "+pretty(Number(st.d1_charge_kwh),2)+" + D2 "+pretty(Number(st.d2_charge_kwh),2)+") ÷ "+pretty(nom,2));
   }else if(d1Today||d2Today){
     const only=d1Today||d2Today,slot=d1Today?1:2;
     addCard("p3_0130","Добові цикли · Deye №"+slot,pretty(Number(only.cycles),3)+" циклів",
-      "Заряд "+pretty(Number(only.charge_kwh),2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
+      "Заряд від 00:00 "+pretty(Number(only.charge_kwh),2)+" ÷ "+pretty(nom,2)+" кВт·год (частка одного Deye)");
   }
   if(d1Tot){
     addCard("p3_0131_d1","Накопич. цикли · Deye №1",pretty(Number(d1Tot.cycles),2)+" циклів",
