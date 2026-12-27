@@ -69,7 +69,11 @@ COUNTER_QUANTUM_KWH=Decimal("0.2")
 
 
 def implausible_step(v0,v1,dt_us,max_kw):
-    """True when a counter rises faster than the device can deliver (plus two counter quanta)."""
+    """True when a counter rises faster than the device can deliver (plus two counter quanta).
+
+    dt_us must run from the moment the counter last CHANGED, not from the previous sample:
+    Deye import/charge counters are sometimes updated only every few minutes, and a 1 kWh step
+    after a 10-minute plateau is 6 kW, not 120 kW (live archive, 21.12.2026)."""
     if max_kw is None or v0 is None or v1 is None or v1<=v0:
         return False
     return v1-v0>Decimal(str(max_kw))*Decimal(dt_us)/Decimal(3600000000)+COUNTER_QUANTUM_KWH
@@ -105,13 +109,16 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
           "segments":0,"max_gap_seconds":None,"first_at":None,"last_at":None,"reasons":set()} for _ in buckets]
     j=0
     gap_us=int(max_gap_seconds*1000000)
+    plateau=unique[0][0] if unique else None   # when the counter last took its current value
     for (t0,v0,rev0),(t1,v1,rev1) in zip(unique,unique[1:]):
         dt=microseconds(t1-t0)
         if dt<=0:raise ValueError("Nonpositive segment")
         reason=("invalid" if v0 is None or v1 is None else
                 "mapping_change" if rev0!=rev1 else
                 "reset" if v1<v0 else "gap" if dt>gap_us else
-                "implausible_rate" if implausible_step(v0,v1,dt,max_kw) else None)
+                "implausible_rate" if implausible_step(v0,v1,microseconds(t1-plateau),max_kw) else None)
+        if reason is not None or v1!=v0:
+            plateau=t1
         while j<len(buckets) and buckets[j][1]<=t0:j+=1
         k=j
         while k<len(buckets) and buckets[k][0]<t1:

@@ -137,13 +137,19 @@ def main():
                               "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key=%s AND m.quality='good' "
                               "AND m.value_decimal IS NOT NULL ORDER BY m.observed_at_utc", (d["id"], t, stop - timedelta(microseconds=1), key))
                 t = stop
-            hits = []
+            hits, changed = [], rows[0]["t"] if rows else None
             for a, b in zip(rows, rows[1:]):
                 dt = int((b["t"] - a["t"]).total_seconds() * 1000000)
-                if 0 < dt <= ta.MAX_COUNTER_GAP_SECONDS * 1000000 and ta.implausible_step(D(a["v"]), D(b["v"]), dt, ce.RATE_LIMIT_KW.get(key)):
-                    hits.append((b["t"], D(b["v"]) - D(a["v"]), dt / 1e6))
+                if dt <= 0 or dt > ta.MAX_COUNTER_GAP_SECONDS * 1000000 or D(b["v"]) < D(a["v"]):
+                    changed = b["t"]
+                    continue
+                since = int((b["t"] - changed).total_seconds() * 1000000)   # from the last change of value
+                if ta.implausible_step(D(a["v"]), D(b["v"]), since, ce.RATE_LIMIT_KW.get(key)):
+                    hits.append((b["t"], D(b["v"]) - D(a["v"]), since / 1e6))
+                if D(b["v"]) != D(a["v"]):
+                    changed = b["t"]
             label = f"slot {d['slot_no']} {key:24}"
-            print(f"  {label} відліків {len(rows):6}, стрибків понад межу {len(hits)}",
+            print(f"  {label} відліків {len(rows):6}, стрибків понад межу (від останньої зміни) {len(hits)}",
                   "; ".join(f"{t:%m-%d %H:%M:%S} +{v:.1f} кВт·год за {s:.0f} с" for t, v, s in hits[:3]))
     db.close()
 

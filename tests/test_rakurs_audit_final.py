@@ -140,6 +140,24 @@ class B24RateLimitTest(unittest.TestCase):
         self.assertIn("implausible_rate", bounded["reasons"])
         self.assertEqual(bounded["covered_kwh"], D("0.1"))
 
+    def test_a_step_after_a_plateau_is_measured_from_the_last_change(self):
+        # Live 21.12.2026: grid import stays for ~10 min, then +1.0 kWh within 30 s (6 kW, not 120 kW).
+        pts = [(T0 + timedelta(seconds=30 * i), D("100.0"), "r") for i in range(20)]
+        pts.append((T0 + timedelta(seconds=600), D("101.0"), "r"))
+        bucket = [(T0, T0 + timedelta(hours=1))]
+        r = ta.counter_intervals(pts, bucket, T0 + timedelta(hours=2), max_kw=ce.RATE_LIMIT_KW["grid_import_total"])[0]
+        self.assertNotIn("implausible_rate", r["reasons"])
+        self.assertEqual(r["covered_kwh"], D("1.0"))
+        # Without the plateau the same step in 30 s is still a barrier.
+        fast = [(T0, D("100.0"), "r"), (T0 + timedelta(seconds=30), D("101.5"), "r")]
+        self.assertIn("implausible_rate", ta.counter_intervals(fast, bucket, T0 + timedelta(hours=2), max_kw=40)[0]["reasons"])
+        h = datetime(2026, 12, 1, 10)
+        ledger = cbl.ledger(h, h + timedelta(hours=1), h + timedelta(hours=2),
+                            [(h, h, D(100), "r"), (h + timedelta(hours=1), h + timedelta(hours=1), D(102), "r")],
+                            [(h + timedelta(seconds=30 * i), D(100), "r") for i in range(1, 20)] +
+                            [(h + timedelta(seconds=600), D(101), "r")], max_kw=60)
+        self.assertNotIn("implausible_rate", ledger["spans"][0]["reasons"])
+
     def test_normal_counter_steps_are_never_flagged(self):
         # 20 kW for 30 s is 0.1667 kWh; a 0.1 kWh counter can step by 0.2 on rounding.
         self.assertFalse(ta.implausible_step(D("10.0"), D("10.2"), 30_000_000, 40))
