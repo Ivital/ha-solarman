@@ -32,10 +32,12 @@ class TelemetryIntegrated(unittest.TestCase):
         start=datetime(2026,12,11,22)
         end=datetime(2026,12,15,10)
         now=datetime(2026,12,14,10)
+        base=lambda day:{"before_midnight":json.dumps({"value":"500.0","observed_at":day+" 21:59:50"}),
+                         "after_midnight":json.dumps({"value":"500.0","observed_at":day+" 22:00:20"})}
         data=[
-            {"day":"2026-12-12","reading":json.dumps({"value":"0.000000","observed_at":"2026-12-12 21:59:59.123456"})},
+            {"day":"2026-12-12","reading":json.dumps({"value":"500.000000","observed_at":"2026-12-12 21:59:59.123456"}),**base("2026-12-11")},
             {"day":"2026-12-13","reading":None},
-            {"day":"2026-12-14","reading":json.dumps({"value":"4.123456789","observed_at":"2026-12-14 09:59:59.123456"})},
+            {"day":"2026-12-14","reading":json.dumps({"value":"504.123456789","observed_at":"2026-12-14 09:59:59.123456"}),**base("2026-12-13")},
             {"day":"2026-12-15","reading":None}
         ]
         with patch.object(a,"rows",return_value=data) as read:
@@ -43,14 +45,16 @@ class TelemetryIntegrated(unittest.TestCase):
         self.assertEqual([r["state"] for r in result],["elapsed","missing","ongoing","future"])
         self.assertEqual([r["value"] for r in result],[Decimal(0),None,Decimal("4.123456789"),None])
         self.assertTrue(all(r["coverage_verified"] is False for r in result))
-        self.assertEqual(read.call_args.args[1][-1],now)
+        self.assertEqual(read.call_args.args[1][-7],now)
         self.assertEqual(result[2]["observed_at_utc"].microsecond,123456)
         self.assertIn("JSON_OBJECT",read.call_args.args[0])
 
     def test_partial_selected_day_does_not_claim_full_coverage(self):
         start=datetime(2026,12,12,10)
         end=datetime(2026,12,12,11)
-        with patch.object(a,"rows",return_value=[{"day":"2026-12-12","reading":json.dumps({"value":"1.5","observed_at":"2026-12-12 10:59:59"})}]):
+        with patch.object(a,"rows",return_value=[{"day":"2026-12-12","reading":json.dumps({"value":"11.5","observed_at":"2026-12-12 10:59:59"}),
+                                                  "before_midnight":json.dumps({"value":"10","observed_at":"2026-12-11 21:00:00"}),
+                                                  "after_midnight":json.dumps({"value":"10","observed_at":"2026-12-11 23:00:00"})}]):
             report=a.daily_pv_readings(1,start,end,details=True,now=datetime(2026,12,14))[0]
         self.assertEqual(report["state"],"partial")
         self.assertFalse(report["coverage_verified"])

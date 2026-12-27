@@ -32,24 +32,50 @@ def solar_calendar():
     days = {}
     now=datetime.now(timezone.utc).replace(tzinfo=None)
     if ids:
-        # UTC hour buckets remain distinct during the autumn clock change.
+        # UTC hour buckets remain distinct during the autumn clock change. The day's energy is the
+        # cumulative pv_energy_total minus its value at Kyiv midnight: Deye's own daily register is
+        # cleared by the inverter during the day (slave Deye No.2, since 2026-12-23). The read starts
+        # 6 h before the month so the first day has its midnight baseline; there is no PV at night,
+        # so the last sample at or before midnight is the midnight value.
+        from .counter_estimates import DAY_START_MAX_SPAN
         utc_bounds = tuple(d.astimezone(timezone.utc).replace(tzinfo=None) for d in (opening, following))
         hourly = rows(
             "WITH ranked AS (SELECT m.device_id,m.observed_at_utc,m.value_decimal,"
             "ROW_NUMBER() OVER (PARTITION BY m.device_id,DATE(m.observed_at_utc),"
             "HOUR(m.observed_at_utc) ORDER BY m.observed_at_utc DESC) AS ordinal "
             "FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-            "WHERE s.signal_key='pv_energy_today' AND m.quality='good' AND m.value_decimal>=0 "
+            "WHERE s.signal_key='pv_energy_total' AND m.quality='good' AND m.value_decimal>=0 "
+            "AND m.ingest_source='rakurs_verified_decoder' "
             "AND m.observed_at_utc >= %s AND m.observed_at_utc < %s AND m.observed_at_utc <= %s AND m.device_id IN ("
             + ",".join(["%s"]*len(ids)) + ")) SELECT device_id,observed_at_utc,value_decimal "
-            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc", utc_bounds + (now,) + ids)
+            "FROM ranked WHERE ordinal=1 ORDER BY observed_at_utc",
+            (utc_bounds[0]-DAY_START_MAX_SPAN, utc_bounds[1], now) + ids)
         slots = {d["id"]:str(d["slot_no"]) for d in devices}
+        baseline = {}
         for row in hourly:
-            local_day = row["observed_at_utc"].replace(tzinfo=timezone.utc).astimezone(zone).date().isoformat()
-            item = days.setdefault(local_day, {}).setdefault(slots[row["device_id"]], {"hours":0})
+            stamp=row["observed_at_utc"]
+            local = stamp.replace(tzinfo=timezone.utc).astimezone(zone)
+            local_day = local.date().isoformat()
+            slot = slots[row["device_id"]]
+            midnight = datetime(local.year,local.month,local.day,tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+            if stamp < utc_bounds[0]:
+                baseline[slot] = (stamp,row["value_decimal"])
+                continue
+            # Last sample of the previous local day (or of the 6 h before the month) is this day's start.
+            start = baseline.get((slot,local_day))
+            if start is None:
+                prior = baseline.get(slot)
+                start = prior if prior is not None and midnight-DAY_START_MAX_SPAN <= prior[0] <= midnight else False
+                baseline[(slot,local_day)] = start
+            baseline[slot] = (stamp,row["value_decimal"])
+            item = days.setdefault(local_day, {}).setdefault(slot, {"hours":0})
             item["hours"] += 1
-            item["kwh"] = row["value_decimal"]
-            item["last_at_utc"] = row["observed_at_utc"]
+            item["last_at_utc"] = stamp
+            if start and row["value_decimal"] >= start[1]:
+                item["kwh"] = row["value_decimal"]-start[1]
+                item["day_start_at_utc"] = start[0]
+            else:
+                item.pop("kwh",None)
     # Historical specific yield depends on confirmed physical DC capacity,
     # not on permission to send coordinates to an external weather provider.
     from .pv_profile import load as load_profile
@@ -86,7 +112,7 @@ def solar_calendar():
         state="future" if lo>now else "ongoing" if now<hi else "complete" if all(x["recorded_completed_hours"]==expected for x in slots.values()) else "missing" if not row else "partial"
         coverage[key]={"state":state,"calendar_hours":expected,"completed_hours":elapsed,"slots":slots}
     return jsonify(serialize({"days":days,"kwp":kwp,"coverage":coverage,"as_of_utc":now,
-        "method":"latest_daily_counter_observation_v1","physical_energy_verified":False}))
+        "method":"total_counter_delta_from_midnight_v1","physical_energy_verified":False}))
 
 def weather_source_status():
     from .weather_status import report

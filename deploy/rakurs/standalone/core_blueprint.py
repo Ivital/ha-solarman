@@ -8,11 +8,16 @@ Shared application helpers are imported explicitly inside handlers.
 from __future__ import annotations
 
 import json
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+import pymysql
 from flask import Blueprint, abort, jsonify, redirect, render_template, request, url_for
 
+# Cumulative totals whose Kyiv-midnight value /latest adds as "day_start", and the daily
+# figures /latest derives from them instead of Deye's own daily registers.
+DAY_START_TOTALS = ("load_energy_total", "pv_energy_total")
+DAILY_FROM_TOTAL = {"load_energy_today": "load_energy_total", "pv_energy_today": "pv_energy_total"}
 
 blueprint = Blueprint("rakurs_core", __name__)
 
@@ -156,9 +161,33 @@ def signals():
     from .app import serialize, signal_catalog_rows
     return jsonify({"data_source": "mysql", "signals": serialize(signal_catalog_rows())})
 
+def daily_from_total(daily, total):
+    """Today's energy = cumulative total now minus the total at Kyiv midnight of the same sample.
+
+    None (the device's own report is kept) unless both rows come from the verified decoder and
+    the day start belongs to the total's own Kyiv day.
+    """
+    from .counter_estimates import kyiv_day_start
+    if not daily or not total or daily.get("ingest_source")!="rakurs_verified_decoder" or \
+            total.get("ingest_source")!="rakurs_verified_decoder" or not total.get("day_start"):
+        return None
+    try:
+        observed=datetime.fromisoformat(str(total["observed_at_utc"])).replace(tzinfo=None)
+        start=total["day_start"]
+        if start.get("kyiv_day")!=kyiv_day_start(observed)[1]:
+            return None
+        value=Decimal(str(total["value_decimal"]))-Decimal(str(start["value"]))
+    except (ValueError,TypeError,KeyError,ArithmeticError):
+        return None
+    if not value.is_finite() or value<0:
+        return None
+    return {**daily,"value_decimal":str(value),"raw_value":str(value),"observed_at_utc":total["observed_at_utc"],
+            "day_from_total":True,"day_start":start,"device_daily_register":daily.get("value_decimal")}
+
+
 def latest():
     from .app import (
-        KEY_RE, MAX_KEYS, current_selected_signal_rows, physical_metadata_reports,
+        KEY_RE, MAX_KEYS, current_selected_signal_rows, one, physical_metadata_reports,
         selected_overview_device_id, serialize, timed_stage,
     )
     value = request.args.get("keys", "")
@@ -171,8 +200,10 @@ def latest():
     shared_metadata={"bms_current","battery_alarm","battery_fault","battery_bms_type"}
     # Grid status and PF may only come from current exact local field reports.
     signal_keys=tuple(k for k in keys if k not in shared_metadata and k not in ("grid_power_factor","grid_status"))
+    # A requested daily figure needs its cumulative total, read in the same lookup.
+    helper_keys=tuple(DAILY_FROM_TOTAL[k] for k in signal_keys if k in DAILY_FROM_TOTAL and DAILY_FROM_TOTAL[k] not in signal_keys)
     found = {item["signal_key"]:serialize(item)
-             for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys)} if signal_keys else {}
+             for item in timed_stage("latest_signals",current_selected_signal_rows,device_id,signal_keys+helper_keys)} if signal_keys else {}
     for key,item in timed_stage("latest_metadata",physical_metadata_reports,device_id,keys).items():
         if key not in found or found[key].get("ingest_source")!="rakurs_verified_decoder":
             found[key]=serialize(item)
@@ -194,6 +225,28 @@ def latest():
         if key in ("grid_power","load_power","battery_power","battery_current") and item.get("ingest_source")=="rakurs_verified_decoder":
             item["report_only"]=True
             item["sign_verified"]=False
+    # Daily figures are derived from cumulative totals: Deye's own *_today registers are
+    # cleared by the inverter during the day (slave Deye No.2, since 2026-12-23).
+    from .counter_estimates import day_start_for
+    for key in DAY_START_TOTALS:
+        item=found.get(key)
+        stamp=item.get("observed_at_utc") if item else None
+        if not stamp or item.get("ingest_source")!="rakurs_verified_decoder" or device_id is None:
+            continue
+        try:
+            observed=datetime.fromisoformat(str(stamp)).replace(tzinfo=None)
+            reading=day_start_for(one,device_id,key,observed)
+        except (ValueError,TypeError,ArithmeticError,pymysql.MySQLError,TimeoutError):
+            reading=None
+        if reading:
+            item["day_start"]=reading
+    for key,total_key in DAILY_FROM_TOTAL.items():
+        daily,total=found.get(key),found.get(total_key)
+        derived=daily_from_total(daily,total)
+        if derived is not None:
+            found[key]=derived
+    for key in helper_keys:
+        found.pop(key,None)
     return jsonify({"data_source": "mysql", "values": found,
                     "primary_device_id": device_id,
                     "aggregate_verified": False})

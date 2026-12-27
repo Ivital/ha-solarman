@@ -1582,7 +1582,7 @@ class StandaloneMySqlTests(unittest.TestCase):
             result=response.get_json()
             self.assertEqual(result["days"],{})
             self.assertEqual(result["kwp"],{"1":19.6,"2":5.6})
-            self.assertEqual(result["method"],"latest_daily_counter_observation_v1")
+            self.assertEqual(result["method"],"total_counter_delta_from_midnight_v1")
             self.assertFalse(result["physical_energy_verified"])
             self.assertEqual(len(result["coverage"]),31)
             self.assertTrue(all(r["state"]=="missing" and r["completed_hours"]==r["calendar_hours"] and all(s["recorded_completed_hours"]==0 and s["missing_completed_hours"]==r["calendar_hours"] for s in r["slots"].values()) for r in result["coverage"].values()))
