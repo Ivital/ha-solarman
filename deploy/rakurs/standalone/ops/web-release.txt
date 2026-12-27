@@ -1,6 +1,6 @@
-base=38595528431f61963a55a018ed7263508451aa8f
+base=fc7f175ad374f1f441ab98c4c7692098a4782532
 app.py
-battery_blueprint.py
+archive_modbus_blueprint.py
 core_blueprint.py
 counter_estimates.py
 static/app-parallel-twin-20261125.js
@@ -8,4 +8,3 @@ static/app-stable-20261124.js
 static/app.js
 static/rakurs-equipment-routes.js
 templates/index.html
-weather_pv_blueprint.py

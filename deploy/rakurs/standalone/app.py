@@ -3862,6 +3862,7 @@ def modbus_derived_summary(data, device, *, profile=None):
             "loss_pct_without_generator": round(float(loss_nogen / inp_nogen * 100), 2) if inp_nogen > 0 else None,
             "same_frame": len(fids) == 1,
             "frame_ids": fids,
+            "components": {k: str(v) for k, v in total_vals.items()},
             "observed_at_utc": max(stamps) if stamps else None,
             "oldest_observed_at_utc": min(stamps) if stamps else None,
             "zero_point_verified": False,

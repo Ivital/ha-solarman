@@ -16,8 +16,13 @@ from flask import Blueprint, abort, jsonify, redirect, render_template, request,
 
 # Cumulative totals whose Kyiv-midnight value /latest adds as "day_start", and the daily
 # figures /latest derives from them instead of Deye's own daily registers.
-DAY_START_TOTALS = ("load_energy_total", "pv_energy_total")
-DAILY_FROM_TOTAL = {"load_energy_today": "load_energy_total", "pv_energy_today": "pv_energy_total"}
+DAILY_FROM_TOTAL = {
+    "load_energy_today": "load_energy_total", "pv_energy_today": "pv_energy_total",
+    "grid_import_today": "grid_import_total", "grid_export_today": "grid_export_total",
+    "battery_charge_today": "battery_charge_total", "battery_discharge_today": "battery_discharge_total",
+    "generator_energy_today": "generator_energy_total", "generator_day_hours": "generator_total_hours",
+}
+DAY_START_TOTALS = tuple(dict.fromkeys(DAILY_FROM_TOTAL.values()))
 
 blueprint = Blueprint("rakurs_core", __name__)
 

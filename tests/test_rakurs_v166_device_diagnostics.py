@@ -115,8 +115,46 @@ class DeviceDiagnosticsTest(unittest.TestCase):
         self.assertIn("p3_0195", read.call_args.kwargs["field_keys"])
         self.assertIn("p3_0142", read.call_args.kwargs["field_keys"])
         self.assertEqual(report["derived_losses"]["p3_0195"]["value"], 84.0)
-        self.assertEqual(report["derived_losses"]["p3_0142"]["value"], 1.9)
+        # Without the cumulative totals the device's own daily field is not shown (it is reset on Deye No.2).
+        self.assertEqual(report["derived_losses"]["p3_0142"]["state"], "missing")
+        self.assertEqual(report["derived_losses"]["p3_0142"]["device_daily_value"], 1.9)
         self.assertEqual(report["derived_losses"]["p3_0143"]["state"], "missing")
+
+    def test_daily_losses_are_the_balance_change_since_midnight(self):
+        def total(key, value):
+            return dict(field_key=key, binding_active=1, physical_verified=1, unit="kWh",
+                        value_decimal=Decimal(value), value_text=None, observed_at_utc=datetime(2026, 12, 27, 18),
+                        age_seconds=5, evidence_frame_id=98, evidence_poll_id=88)
+        now = {"p3_0141": "16910.0", "p3_0134": "1741.5", "p3_0129": "3000.0", "p3_0139": "57.5",
+               "p3_0137": "19046.5", "p3_0135": "18.4", "p3_0128": "3861.5"}
+        midnight = {"pv_energy_total": "16905.2", "grid_import_total": "1713.5", "battery_discharge_total": "2995.0",
+                    "generator_energy_total": "57.5", "load_energy_total": "19010.0", "grid_export_total": "18.4",
+                    "battery_charge_total": "3861.0"}
+        sample = [row("p3_0004", txt="SERIAL"),
+                  dict(total("p3_0142", "0.3"))] + [total(k, v) for k, v in now.items()]
+        start = datetime(2026, 12, 26, 22)
+
+        def one(sql, params):
+            self.assertEqual(params[1], start)
+            stamp = start.replace(day=26, hour=21, minute=59, second=40) if "DESC" in sql else start.replace(second=30)
+            return {"at": stamp, "value": Decimal(midnight[params[3]])}
+        with m.app.test_request_context("/api/v1/device/diagnostics?scope=inverter"), \
+             patch.object(m, "parallel_selected_device", return_value=DEVICE), \
+             patch.object(m, "latest_modbus_fields", return_value=sample), \
+             patch.object(m, "one", side_effect=one):
+            loss = archive_modbus_routes.device_diagnostics().get_json()["derived_losses"]["p3_0142"]
+        # in: PV 4.8 + import 28.0 + discharge 5.0 + generator 0 = 37.8; out: load 36.5 + export 0 + charge 0.5 = 37.0
+        self.assertEqual(loss["state"], "available")
+        self.assertEqual(loss["source"], "total_counter_delta_from_midnight")
+        self.assertAlmostEqual(loss["value"], 0.8, places=3)
+        self.assertEqual(loss["device_daily_value"], 0.3)
+        self.assertEqual(loss["kyiv_day"], "2026-12-27")
+        with m.app.test_request_context("/api/v1/device/diagnostics?scope=inverter"), \
+             patch.object(m, "parallel_selected_device", return_value=DEVICE), \
+             patch.object(m, "latest_modbus_fields", return_value=sample), \
+             patch.object(m, "one", return_value=None):
+            gone = archive_modbus_routes.device_diagnostics().get_json()["derived_losses"]["p3_0142"]
+        self.assertEqual(gone["state"], "missing")
 
 
 if __name__=="__main__":

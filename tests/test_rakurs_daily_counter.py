@@ -103,6 +103,26 @@ class LatestDayStartTests(unittest.TestCase):
         ok = total | {"day_start": {"value": "17005.2", "kyiv_day": "2026-12-27"}}
         self.assertEqual(D(core_routes.daily_from_total(today, ok)["value_decimal"]), D("3.0"))
 
+    def test_generator_and_grid_daily_values_follow_their_totals(self):
+        self.assertEqual(core_routes.DAILY_FROM_TOTAL["generator_energy_today"], "generator_energy_total")
+        self.assertEqual(core_routes.DAILY_FROM_TOTAL["generator_day_hours"], "generator_total_hours")
+        self.assertEqual(core_routes.DAILY_FROM_TOTAL["grid_import_today"], "grid_import_total")
+        self.assertEqual(set(core_routes.DAY_START_TOTALS), set(core_routes.DAILY_FROM_TOTAL.values()))
+        def row(key, value):
+            return {"signal_key": key, "value_decimal": value, "unit": "кВт·год", "quality": "good",
+                    "ingest_source": "rakurs_verified_decoder", "observed_at_utc": "2026-12-27T14:00:00"}
+        pair = [{"at": START - timedelta(seconds=10), "value": D("57.5")}, {"at": START + timedelta(seconds=10), "value": D("57.5")}]
+        with web.app.test_request_context("/api/v1/latest?keys=generator_energy_today"), \
+             patch.object(web, "selected_overview_device_id", return_value=2), \
+             patch.object(web, "current_selected_signal_rows",
+                          return_value=[row("generator_energy_today", "0.4"), row("generator_energy_total", "59.0")]) as read, \
+             patch.object(web, "physical_metadata_reports", return_value={}), \
+             patch.object(web, "one", side_effect=pair):
+            values = core_routes.latest().get_json()["values"]
+        self.assertEqual(read.call_args.args[1], ("generator_energy_today", "generator_energy_total"))
+        self.assertEqual(D(values["generator_energy_today"]["value_decimal"]), D("1.500"))
+        self.assertNotIn("generator_energy_total", values)
+
     def test_non_decoder_rows_get_no_day_start(self):
         row = self.total() | {"ingest_source": "legacy"}
         self.assertNotIn("day_start", self.call(row, [])["load_energy_total"])
