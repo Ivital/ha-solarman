@@ -163,7 +163,11 @@ class B24RateLimitTest(unittest.TestCase):
         self.assertFalse(ta.implausible_step(D("10.0"), D("10.2"), 30_000_000, 40))
         self.assertFalse(ta.implausible_step(D("10.0"), D("10.5"), 30_000_000, 40))
         self.assertTrue(ta.implausible_step(D("10.0"), D("11.0"), 30_000_000, 40))
-        self.assertEqual(ce.RATE_LIMIT_KW["grid_import_total"], 60.0)
+        self.assertEqual(ce.RATE_LIMIT_KW["grid_import_total"], 100.0)      # permitted site power
+        self.assertEqual(ce.RATE_LIMIT_KW["grid_export_total"], 100.0)
+        self.assertEqual(ce.RATE_LIMIT_KW["battery_charge_total"], 21.0)    # 350 A x 60 V
+        self.assertEqual(ce.RATE_LIMIT_KW["battery_discharge_total"], 21.0)
+        self.assertEqual(set(ce.RATE_LIMIT_KW), set(ce.SITE_COUNTERS))
         self.assertEqual(ce.RATE_LIMIT_KW["pv_energy_total"], 40.0)
 
     def test_hourly_ledger_blocks_an_impossible_span(self):
