@@ -3,6 +3,9 @@ app.py
 archive_modbus_blueprint.py
 core_blueprint.py
 counter_estimates.py
+daily_report_cache.py
+grid_load_blueprint.py
+parallel_blueprint.py
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js

@@ -343,6 +343,48 @@ def energy_balance():
                             "reason":"archive_read_or_budget_unavailable","buckets":[],"aggregation_verified":False})
     return jsonify(serialize(balance_report(build_energy_profile(day,period,compare_shared=True))))
 
+def cached_branch_heatmap(devices,members,buckets,db_factory):
+    """Closed Kyiv days from the materialized day files; the rest from MySQL in contiguous runs.
+
+    The archive read of a whole month (evidence joins for ~57 000 samples per stream) exceeds
+    the 24 s budget late in the month; closed days are immutable apart from archive imports,
+    which rebuild their day file.
+    """
+    from .app import app, datetime
+    from . import counter_estimates as ce
+    from . import daily_report_cache as cache
+    zone=ZoneInfo("Europe/Kyiv")
+    path=cache.configured_path() if not app.testing and request.args.get("fresh")!="1" else None
+    today=datetime.now(zone).date()
+    days={}
+    for i,(lo,*_) in enumerate(buckets):
+        days.setdefault(lo.replace(tzinfo=timezone.utc).astimezone(zone).date(),[]).append(i)
+    results={tuple(m):[None]*len(buckets) for m in members}
+    cached=[];live=[];runs=[]
+    for day,indices in days.items():
+        got=None
+        if path is not None and day<today:
+            got=cache.read_heatmap_day(path,day,devices,tuple(buckets[i] for i in indices),members)
+        if got is not None:
+            cached.append(day.isoformat())
+            for member,readings in got.items():
+                for i,r in zip(indices,readings):results[member][i]=r
+            continue
+        live.append(day.isoformat())
+        if runs and runs[-1][-1]+1==indices[0]:runs[-1].extend(indices)
+        else:runs.append(list(indices))
+    cutoff=None;errors={}
+    for run in runs:
+        c,res,err=ce.load_estimates(db_factory,None,devices,members,tuple(buckets[i] for i in run),minute_boundaries=True)
+        cutoff=c if cutoff is None else max(cutoff,c)
+        errors.update(err)
+        for member in results:
+            for i,r in zip(run,res[member]):results[member][i]=r
+    if cutoff is None:
+        cutoff=datetime.now(timezone.utc).replace(tzinfo=None)
+    return cutoff,results,errors,{"origin":"materialized_heatmap_days","materialized_days":cached,"live_days":live}
+
+
 def energy_heatmap():
     from .app import (
         HEATMAP_METRICS, LOGGER, datetime, energy_heatmap_report, exact_heatmap_json,
@@ -370,8 +412,14 @@ def energy_heatmap():
         members=ce.branch_heatmap_members(metric) if branch else HEATMAP_METRICS[metric]
         try:
             db_factory=(lambda:open_db(read_timeout=15)) if branch else open_db
-            cutoff,result,errors=ce.load_estimates(db_factory,None,devices,members,buckets,minute_boundaries=branch)
+            if branch:
+                cutoff,result,errors,materialized=cached_branch_heatmap(devices,members,buckets,db_factory)
+            else:
+                cutoff,result,errors=ce.load_estimates(db_factory,None,devices,members,buckets,minute_boundaries=branch)
+                materialized=None
             report=ce.heatmap(devices,buckets,cutoff,result,errors,metric,members)
+            if materialized is not None:
+                report["report_cache"]=materialized
             if branch:
                 report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",
                               physical_scope_verified=False,source_slots=[slot for slot,_ in members])

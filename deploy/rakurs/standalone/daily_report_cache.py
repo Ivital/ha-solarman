@@ -391,6 +391,12 @@ def refresh_calendar(path,first,last):
             if identity(web.parallel_registered_devices())!=expected:
                 raise ValueError("Registration changed during calendar refresh")
         ok=publish_calendar_day(path,day,devices,web.profile_bounds(selected,"day"),report)
+        if day<today:
+            try:
+                publish_heatmap_day(path,day,devices,lambda:web.open_db(read_timeout=30))
+            except Exception as exc:
+                if not transient_read_error(exc):raise
+                print(canonical({"heatmap_day":day.isoformat(),"stored":False,"error":type(exc).__name__}),flush=True)
         stored+=int(ok)
         if not ok:failed.append(day.isoformat())
         print(canonical({"calendar_day":day.isoformat(),"state":report.get("state"),"stored":ok}),flush=True)
@@ -566,6 +572,138 @@ def refresh_site_calendar(path,first,last):
     return not failed
 
 
+# Month heatmap: per closed Kyiv day, the exact hourly branch-counter intervals the live
+# branch-bounded-v1 heatmap computes (all six counters of both inverters). Written only by the
+# timer/CLI; the web process reads closed days from here and the open day from MySQL. An archive
+# import of a day rebuilds that day (refresh_calendar); other late writes need --heatmap-from.
+HEATMAP_SCHEMA="rakurs-heatmap-branch-day-v1"
+HEATMAP_MAX_BYTES=512*1024
+
+def heatmap_path(path,day):
+    return Path(path).with_name("heatmap-days")/(day.isoformat()+".json")
+
+@lru_cache(maxsize=1)
+def heatmap_code_signature():
+    root=Path(__file__).resolve().parent
+    digest=hashlib.sha256()
+    for name in ("daily_report_cache.py","counter_estimates.py","temporal_alignment.py"):
+        digest.update(name.encode()+b"\0"+(root/name).read_bytes()+b"\0")
+    return digest.hexdigest()
+
+def heatmap_streams():
+    from .counter_estimates import COUNTERS
+    return tuple((slot,key) for slot in (1,2) for key in COUNTERS)
+
+def kyiv_day_hours(day):
+    """Hourly UTC buckets of one Kyiv day, in the same shape as app.heatmap_month_bounds."""
+    zone=ZoneInfo("Europe/Kyiv")
+    start=datetime.combine(day,datetime.min.time()).replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    stop=datetime.combine(day+timedelta(days=1),datetime.min.time()).replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+    return tuple((start+timedelta(hours=i),start+timedelta(hours=i+1),"","")
+                 for i in range(int((stop-start).total_seconds()//3600)))
+
+def _encode_reading(r):
+    from decimal import Decimal
+    out={}
+    for k,v in r.items():
+        out[k]=str(v) if isinstance(v,Decimal) else v.isoformat() if isinstance(v,datetime) else v
+    return out
+
+def _decode_reading(r):
+    from decimal import Decimal
+    out=dict(r)
+    for k in ("value","covered_kwh"):
+        if out.get(k) is not None:
+            value=Decimal(out[k])
+            if not value.is_finite():raise ValueError("Invalid cached counter value")
+            out[k]=value
+    for k in ("first_at","last_at"):
+        if out.get(k) is not None:out[k]=datetime.fromisoformat(out[k])
+    if out.get("state") not in ("exact","estimated","partial","invalid","reset","missing","future"):
+        raise ValueError("Unexpected cached heatmap state")
+    return out
+
+def publish_heatmap_day(path,day,devices,open_db):
+    from .counter_estimates import load_estimates
+    from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
+    signature=identity(devices)
+    if signature is None:
+        raise ValueError("Unverified device identity")
+    bounds=kyiv_day_hours(day)
+    streams=heatmap_streams()
+    cutoff,results,errors=load_estimates(open_db,None,devices,streams,bounds,minute_boundaries=True)
+    # Only a closed day whose last interval can no longer change, and never a sample-capped day.
+    if errors or cutoff<bounds[-1][1]+timedelta(seconds=MAX_COUNTER_GAP_SECONDS):
+        return False
+    payload=canonical({"schema":HEATMAP_SCHEMA,"code":heatmap_code_signature(),"identity":signature,
+        "day":day.isoformat(),"cutoff":utc(cutoff),"bounds":[[utc(lo),utc(hi)] for lo,hi,*_ in bounds],
+        "streams":[[slot,key,[_encode_reading(r) for r in results[slot,key]]] for slot,key in streams]}).encode()
+    if len(payload)>HEATMAP_MAX_BYTES:
+        raise ValueError("Heatmap day size limit")
+    dest=heatmap_path(path,day)
+    dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix=".heatmap-day-",dir=dest.parent)
+    try:
+        with os.fdopen(fd,"wb") as out:
+            out.write(payload);out.flush();os.fsync(out.fileno())
+        os.replace(name,dest)
+    finally:
+        if os.path.exists(name):os.unlink(name)
+    return True
+
+def read_heatmap_day(path,day,devices,bounds,members):
+    """{(slot,key): hourly readings} for a valid closed day, else None. Never raises."""
+    from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
+    try:
+        with heatmap_path(path,day).open("rb") as f:
+            raw=f.read(HEATMAP_MAX_BYTES+1)
+        if len(raw)>HEATMAP_MAX_BYTES:return None
+        entry=json.loads(raw)
+        if (entry["schema"]!=HEATMAP_SCHEMA or entry["code"]!=heatmap_code_signature()
+                or entry["identity"]!=identity(devices) or entry["day"]!=day.isoformat()
+                or entry["bounds"]!=[[utc(lo),utc(hi)] for lo,hi,*_ in bounds]):
+            return None
+        cutoff=datetime.fromisoformat(entry["cutoff"].replace("Z","+00:00")).replace(tzinfo=None)
+        if cutoff<bounds[-1][1]+timedelta(seconds=MAX_COUNTER_GAP_SECONDS):
+            return None
+        stored={(slot,key):readings for slot,key,readings in entry["streams"]}
+        out={}
+        for member in members:
+            readings=stored.get(tuple(member))
+            if readings is None or len(readings)!=len(bounds):
+                return None
+            out[tuple(member)]=[_decode_reading(r) for r in readings]
+        return out
+    except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
+        return None
+
+def refresh_heatmap(path,first,last,force=False):
+    from . import app as web
+    today=datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    if not first<=last<today or (last-first).days>365:
+        raise ValueError("Heatmap refresh limited to 366 closed days")
+    with web.app.app_context():
+        devices=web.parallel_registered_devices()
+    if identity(devices) is None:
+        raise ValueError("Expected registered pair")
+    streams=heatmap_streams()
+    stored=skipped=0;failed=[]
+    for i in range((last-first).days+1):
+        day=first+timedelta(days=i)
+        if not force and read_heatmap_day(path,day,devices,kyiv_day_hours(day),streams) is not None:
+            skipped+=1;continue
+        try:
+            ok=publish_heatmap_day(path,day,devices,lambda:web.open_db(read_timeout=30))
+        except Exception as exc:
+            if not transient_read_error(exc):raise
+            ok=False
+        stored+=int(ok)
+        if not ok:failed.append(day.isoformat())
+        print(canonical({"heatmap_day":day.isoformat(),"stored":ok}),flush=True)
+    print(canonical({"heatmap_days_stored":stored,"heatmap_days_kept":skipped,"failed_days":failed}),flush=True)
+    return not failed
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output",type=Path,default=DEFAULT_PATH)
@@ -574,7 +712,16 @@ def main():
     parser.add_argument("--calendar-through",type=date.fromisoformat)
     parser.add_argument("--site-calendar-from",type=date.fromisoformat)
     parser.add_argument("--site-calendar-through",type=date.fromisoformat)
+    parser.add_argument("--heatmap-from",type=date.fromisoformat)
+    parser.add_argument("--heatmap-through",type=date.fromisoformat)
+    parser.add_argument("--heatmap-force",action="store_true")
     args=parser.parse_args()
+    if args.heatmap_from is not None or args.heatmap_through is not None:
+        if args.day or args.calendar_from or args.site_calendar_from or args.heatmap_from is None or args.heatmap_through is None:
+            parser.error("Provide both heatmap dates only")
+        if not refresh_heatmap(args.output,args.heatmap_from,args.heatmap_through,force=args.heatmap_force):
+            raise SystemExit(2)
+        return
     if args.site_calendar_from is not None or args.site_calendar_through is not None:
         if args.day or args.calendar_from or args.calendar_through or args.site_calendar_from is None or args.site_calendar_through is None:
             parser.error("Provide both site calendar dates only")
@@ -589,6 +736,12 @@ def main():
         return
     count=refresh(args.output,args.day)
     print("DAILY_REPORTS_STORED="+str(count),flush=True)
+    if not args.day:
+        yesterday=datetime.now(ZoneInfo("Europe/Kyiv")).date()-timedelta(days=1)
+        try:
+            refresh_heatmap(args.output,yesterday,yesterday)
+        except Exception as exc:  # the daily reports above are already published
+            print(canonical({"heatmap_refresh":"failed","error":type(exc).__name__}),flush=True)
 
 
 if __name__=="__main__":
