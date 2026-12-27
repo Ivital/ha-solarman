@@ -346,6 +346,9 @@ def energy_balance():
 def cached_branch_heatmap(devices,members,buckets,db_factory):
     """Closed Kyiv days from the materialized day files; the rest from MySQL in contiguous runs.
 
+    Counters qualify exactly as in the branch calendar and site balance (site_counters=True):
+    an allowed same-rule revision change is not a barrier, a physical rule change is (B14).
+
     The archive read of a whole month (evidence joins for ~57 000 samples per stream) exceeds
     the 24 s budget late in the month; closed days are immutable apart from archive imports,
     which rebuild their day file.
@@ -355,6 +358,13 @@ def cached_branch_heatmap(devices,members,buckets,db_factory):
     from . import daily_report_cache as cache
     zone=ZoneInfo("Europe/Kyiv")
     path=cache.configured_path() if not app.testing and request.args.get("fresh")!="1" else None
+    signature=None
+    if path is not None:
+        try:
+            # Commissioned revision families of every counter (B19): a changed family is a new cache key.
+            signature,_=cache.site_ledger_signature(db_factory,devices)
+        except ValueError:
+            path=None
     today=datetime.now(zone).date()
     days={}
     for i,(lo,*_) in enumerate(buckets):
@@ -364,7 +374,7 @@ def cached_branch_heatmap(devices,members,buckets,db_factory):
     for day,indices in days.items():
         got=None
         if path is not None and day<today:
-            got=cache.read_heatmap_day(path,day,devices,tuple(buckets[i] for i in indices),members)
+            got=cache.read_heatmap_day(path,day,signature,tuple(buckets[i] for i in indices),members)
         if got is not None:
             cached.append(day.isoformat())
             for member,readings in got.items():
@@ -375,7 +385,8 @@ def cached_branch_heatmap(devices,members,buckets,db_factory):
         else:runs.append(list(indices))
     cutoff=None;errors={}
     for run in runs:
-        c,res,err=ce.load_estimates(db_factory,None,devices,members,tuple(buckets[i] for i in run),minute_boundaries=True)
+        # Strict commissioned-revision qualification, the same as the balance calendar (B14).
+        c,res,err=ce.load_estimates(db_factory,None,devices,members,tuple(buckets[i] for i in run),site_counters=True)
         cutoff=c if cutoff is None else max(cutoff,c)
         errors.update(err)
         for member in results:
@@ -424,7 +435,7 @@ def energy_heatmap():
                 report.update(counter_scope="branch_gross_sum" if len(members)==2 else "single_branch",
                               physical_scope_verified=False,source_slots=[slot for slot,_ in members])
             return jsonify(serialize({"month":month,**report}))
-        except (TimeoutError,pymysql.MySQLError) as exc:
+        except (TimeoutError,pymysql.MySQLError,ValueError) as exc:
             LOGGER.warning("Bounded counter heatmap unavailable: month=%s metric=%s error=%s args=%s",
                            month,metric,type(exc).__name__,exc.args[:2])
             return jsonify({"state":"unavailable","method":ce.METHOD,"reason":"archive_read_or_budget_unavailable",

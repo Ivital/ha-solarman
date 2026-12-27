@@ -11,7 +11,7 @@ from decimal import Decimal
 import re
 from .counter_boundary_ledger import ledger,HOUR,WINDOW,common_balance
 from .counter_estimates import (SITE_COUNTERS,SITE_COUNTER_BINDING_SQL,site_counter_binding_revisions,
-    site_counter_rows_sql,site_counter_continuity_points)
+    site_counter_rows_sql,site_counter_continuity_points,RATE_LIMIT_KW)
 from .temporal_alignment import counter_value
 from .paired_snapshot import physical_pair
 from .verified_decode import approved_mapping_revisions,binding_offsets,decode_words,parse_json
@@ -164,7 +164,7 @@ def read_day(query,devices,opening,closing,cutoff):
                 # Original evidence revisions stay in the database. Only the
                 # continuity comparison key is shared by same-rule variants.
                 boundaries=[(label,at,value,revisions[0]) for label,at,value,rev in boundaries]
-            result=ledger(opening,closing,cutoff,boundaries,ordinary)
+            result=ledger(opening,closing,cutoff,boundaries,ordinary,max_kw=RATE_LIMIT_KW.get(key))
             reports.append({"device_id":did,"slot":pair[did]["slot_no"],"signal_key":key,**result})
     return {"method":METHOD,"state":"available" if accepted else "no_boundary",
             "cutoff_utc":cutoff,"accepted_boundaries":accepted,"rejected_boundaries":rejected,

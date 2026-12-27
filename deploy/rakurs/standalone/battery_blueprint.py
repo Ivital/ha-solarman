@@ -491,7 +491,12 @@ def battery_history():
         "SELECT stamp,module,spread FROM spreads WHERE spread IS NOT NULL "
         "ORDER BY spread DESC,stamp DESC,CAST(module AS UNSIGNED) LIMIT 1",
         (device_id, CELL_FRAME_PATTERN, start, end))
-    return jsonify(serialize({**scope,"peak": peak}))
+    # Distinguish "no cell data at all" (extended BMS protocol not received) from
+    # "cell data without a complete min/max frame"; the UI said the latter for both.
+    present = peak is not None or one("SELECT 1 AS present" + criteria +
+                                      "AND m.observed_at_utc BETWEEN %s AND %s LIMIT 1",
+                                      (device_id, CELL_FRAME_PATTERN, start, end)) is not None
+    return jsonify(serialize({**scope,"peak": peak,"cell_data_present": present}))
 
 
 

@@ -17,6 +17,21 @@ METHOD="bounded_linear_counter_boundary_v1"
 MAX_STREAM_POINTS=120000
 MAX_STREAMS=12
 BUDGET_SECONDS=8
+# Set only by the background refresh CLI (daily_report_cache.main): cold archive pages may need
+# more than the interactive 1.5 s statement limit. Web requests never change it.
+CLI_STATEMENT_MS=None
+CLI_BUDGET_SECONDS=240
+# B24. Highest average power a per-inverter counter can physically integrate, from the installed
+# SUN-20K-SG05LP3 (20 kW AC nominal, parallel_support.NOMINAL_W_PER_INVERTER): twice the nominal for
+# the inverter's own ports, three times for the grid port of the CT master, which may meter both
+# inverters. A plausibility bound, not a physical calibration; values above it are barriers.
+def _rate_limits():
+    from .parallel_support import NOMINAL_W_PER_INVERTER
+    nominal=NOMINAL_W_PER_INVERTER/1000
+    own={k:2*nominal for k in ("pv_energy_total","load_energy_total","battery_charge_total",
+                               "battery_discharge_total","generator_energy_total")}
+    return {**own,"grid_import_total":3*nominal,"grid_export_total":3*nominal}
+RATE_LIMIT_KW=_rate_limits()
 COUNTERS=("pv_energy_total","load_energy_total","grid_import_total","grid_export_total",
           "battery_charge_total","battery_discharge_total")
 BALANCE_KEYS=("pv1","pv2",*COUNTERS[1:])
@@ -185,12 +200,13 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
         from .paired_snapshot import physical_pair
         if physical_pair(devices) is None or evidence_sql is not None:
             raise ValueError("Site counters require verified pair and strict evidence")
+    statement_ms=getattr(open_db,"statement_ms",None) or CLI_STATEMENT_MS
     db=open_db()
     started=monotonic()
-    budget=24 if minute_boundaries else BUDGET_SECONDS
+    budget=CLI_BUDGET_SECONDS if statement_ms else 24 if minute_boundaries else BUDGET_SECONDS
     try:
         with db.cursor() as cur:
-            cur.execute("SET SESSION MAX_EXECUTION_TIME="+("10000" if minute_boundaries else "1500"))
+            cur.execute("SET SESSION MAX_EXECUTION_TIME="+str(int(statement_ms) if statement_ms else 10000 if minute_boundaries else 1500))
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             cur.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
             cutoff=cur.fetchone()["cutoff"]
@@ -259,7 +275,7 @@ def load_estimates(open_db, evidence_sql, devices, requests, buckets, *, site_co
                              if r["quality"]=="good" and r["archive_evidence_state"]=="recorded"
                              and r["mapping_revision"] is not None else None,r["mapping_revision"])
                             for r in raw]
-                results[slot,key]=counter_intervals(points,buckets,cutoff)
+                results[slot,key]=counter_intervals(points,buckets,cutoff,max_kw=RATE_LIMIT_KW.get(key))
                 del raw,points
                 if monotonic()-started>budget:
                     raise TimeoutError("Counter estimate processing budget exhausted")

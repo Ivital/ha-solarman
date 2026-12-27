@@ -167,8 +167,10 @@ class ChunkedReadTest(unittest.TestCase):
         # Same coverage as reading the whole range in one statement.
         whole = ce.compact_boundary_rows([r for r in rows if db.reads[0][0] <= r["observed_at_utc"] <= db.reads[-1][1]])
         expected = ce.counter_intervals([(r["observed_at_utc"], ce.counter_value(r["value_decimal"], r["unit"]), r["mapping_revision"]) for r in whole],
-                                        buckets, cutoff)
+                                        buckets, cutoff, max_kw=ce.RATE_LIMIT_KW["load_energy_total"])
         self.assertEqual(result[(1, "load_energy_total")], expected)
+        # B24: the injected 100 -> 500 kWh edge sample is a physical-rate barrier, not energy.
+        self.assertTrue(any("implausible_rate" in r["reasons"] for r in expected))
 
 
 if __name__ == "__main__":

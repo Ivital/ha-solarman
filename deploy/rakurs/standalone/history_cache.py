@@ -249,6 +249,13 @@ def restored_bucket(row):
         b["branch_values"]={k:as_decimal(v) if v is not None else None for k,v in b["branch_values"].items()}
     if "generator_mean_kw" in b and b["generator_mean_kw"] is not None:
         b["generator_mean_kw"]=as_decimal(b["generator_mean_kw"])
+    office=b.get("office_load")
+    if isinstance(office,dict):
+        mean=as_decimal(office["mean_kw"]) if office.get("mean_kw") is not None else None
+        if office.get("state") not in ("full","missing") or (mean is None)!=(office.get("state")=="missing") or \
+                (mean is not None and (not mean.is_finite() or mean<0)):
+            raise ValueError("Invalid cached office load")
+        b["office_load"]={**office,"mean_kw":mean}
     return b
 
 

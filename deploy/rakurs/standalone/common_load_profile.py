@@ -18,14 +18,27 @@ STEP=timedelta(minutes=5)
 HOUR=timedelta(hours=1)
 
 
+def office_load_mean(b):
+    """Office load of one bucket: the two-branch contract when present (B16), else the legacy
+    eight-stream mean of an older materialized bucket."""
+    office=b.get("office_load")
+    if office is not None:
+        return office.get("mean_kw") if office.get("state")=="full" else None
+    return b["channels"]["load"]["mean_kw"] if b["state"]=="full" else None
+
+
+def office_load_state(b):
+    office=b.get("office_load")
+    return office.get("state") if office is not None else b["state"]
+
+
 def hourly_profile(history):
     groups={}
     for b in history["buckets"]:
         lo,hi=b["start"],b["end"]
         hour=lo.replace(minute=0,second=0,microsecond=0)
-        v=b["channels"]["load"]["mean_kw"]
-        if (b["state"]=="full" and hi-lo==STEP and
-                lo==hour+STEP*((lo-hour)//STEP) and v is not None):
+        v=office_load_mean(b)
+        if (hi-lo==STEP and lo==hour+STEP*((lo-hour)//STEP) and v is not None):
             value=D(str(v))
             if not value.is_finite() or value<0:
                 raise ValueError("Invalid common load mean")
@@ -208,9 +221,9 @@ def load_statistics(day,history,hours):
     lo,hi=utc_midnight(day),utc_midnight(day+timedelta(days=1))
     values=[]
     for b in history["buckets"]:
-        if b["state"]!="full" or b["end"]-b["start"]!=STEP or not lo<=b["start"]<b["end"]<=hi:
+        if office_load_state(b)!="full" or b["end"]-b["start"]!=STEP or not lo<=b["start"]<b["end"]<=hi:
             continue
-        v=b["channels"]["load"]["mean_kw"]
+        v=office_load_mean(b)
         if v is not None:
             v=D(str(v))
             if v.is_finite() and v>=0:
@@ -235,7 +248,7 @@ def profile_history(open_db,devices,lo,hi,cache_file=None):
     """
     from .common_power_history import load_history
     if cache_file:
-        from .history_cache import cached_report
+        from .history_cache import cached_report,replay_events
         db=open_db()
         try:
             with db.cursor() as cur:
@@ -245,7 +258,11 @@ def profile_history(open_db,devices,lo,hi,cache_file=None):
             db.close()
         def live(a,b):
             return load_history(open_db,devices,a,b,aligned=True)
-        report=cached_report(cache_file,live,lo,hi,now)
+        # B17: the same replay-aware reader as the aligned Overview history. Buckets touched by an
+        # archive import or a retrospective decode after their materialization are re-read from
+        # MySQL; a replay too large for one request falls back to the direct read below.
+        report=cached_report(cache_file,live,lo,hi,now,
+                             replay_probe=lambda a,b,t:replay_events(open_db,a,b,t))
         if report is not None:
             signature=report.get("power_source_signature")
             if (isinstance(signature,str) and len(signature)==64
@@ -302,7 +319,7 @@ def load_profile(open_db,devices,day,*,grid_state=False):
                 db.close()
     ref=references(day,history,records)
     return {"state":history["state"],"start":lo,"end":hi,"method":METHOD,
-            "scope":"common_eight_stream_estimate","source_signature":signature,
+            "scope":"common_eight_stream_estimate","load_contract":"office_load_two_branch_v1","source_signature":signature,
             "aggregation_verified":False,"estimated":True,
             "covered_seconds":history.get("covered_seconds"),
             "coverage_pct":history.get("coverage_pct"),
@@ -311,8 +328,8 @@ def load_profile(open_db,devices,day,*,grid_state=False):
             "materialized_buckets":history.get("materialized_buckets",0),
             "materialized_oldest_refresh_utc":history.get("materialized_oldest_refresh_utc"),
             "frames":[{"t":b["start"]+(b["end"]-b["start"])/2,
-                       "interval_start":b["start"],"interval_end":b["end"],"state":b["state"],
-                       "v":[b["channels"]["load"]["mean_kw"],None,None,None]}
+                       "interval_start":b["start"],"interval_end":b["end"],"state":office_load_state(b),
+                       "v":[office_load_mean(b),None,None,None]}
                       for b in history["buckets"]],**ref}
 
 
@@ -388,8 +405,8 @@ def grid_state_report(records,history,lo,hi,as_of):
         a,z=b["start"],b["end"]
         if a in buckets:
             raise ValueError("Duplicate load bucket")
-        if z-a==STEP and b["state"]=="full":
-            v=b["channels"]["load"]["mean_kw"]
+        if z-a==STEP and office_load_state(b)=="full":
+            v=office_load_mean(b)
             if v is not None:
                 v=D(str(v))
                 if v.is_finite() and v>=0:

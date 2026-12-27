@@ -9,7 +9,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import chain
-from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
+from .temporal_alignment import MAX_COUNTER_GAP_SECONDS, implausible_step
 
 HOUR=timedelta(hours=1)
 WINDOW=timedelta(seconds=30)
@@ -41,7 +41,7 @@ def _revision(r):
     return r
 
 
-def ledger(opening,closing,cutoff,boundaries,observations=()):
+def ledger(opening,closing,cutoff,boundaries,observations=(),max_kw=None):
     """Return disjoint observed spans plus missing/ongoing/future hours.
 
     boundaries: (scheduled_hour, actual_read_at, Decimal kWh, revision).
@@ -86,7 +86,7 @@ def ledger(opening,closing,cutoff,boundaries,observations=()):
         a,av,ar=points[lo];b,bv,br=points[hi]
         n=(hi-lo)//HOUR
         sample_stamps=stamps[bisect_left(stamps,a):bisect_right(stamps,b)]
-        last_at=None;last_value=None;last_revision=None
+        last_at=None;last_value=None;last_revision=None;changed_at=None
         barriers=set();uncertain=set()
         if ar!=br:
             barriers.add("mapping_change")
@@ -97,13 +97,20 @@ def ledger(opening,closing,cutoff,boundaries,observations=()):
             if v is None:
                 uncertain.add("invalid_or_conflicting_observation")
                 continue
+            gap=last_at is not None and (t-last_at).total_seconds()>MAX_COUNTER_GAP_SECONDS
             if last_at is not None:
                 if rev!=last_revision:
                     barriers.add("mapping_change")
                 elif v<last_value:
                     barriers.add("counter_decrease")
-                if (t-last_at).total_seconds()>MAX_COUNTER_GAP_SECONDS:
+                elif not gap and implausible_step(last_value,v,int((t-changed_at).total_seconds()*1000000),max_kw):
+                    # Measured from when the counter last changed: Deye updates some counters
+                    # only every few minutes (B24, live archive 21.12.2026).
+                    barriers.add("implausible_rate")
+                if gap:
                     uncertain.add("telemetry_gap")
+            if last_at is None or gap or rev!=last_revision or v!=last_value:
+                changed_at=t
             last_at,last_value,last_revision=t,v,rev
         if evidence.get(a)!=(av,ar) or evidence.get(b)!=(bv,br):
             barriers.add("conflicting_boundary_evidence")

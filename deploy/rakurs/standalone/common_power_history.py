@@ -23,6 +23,21 @@ MAX_WINDOW=timedelta(hours=25)
 BRANCH_HISTORY_VERSION="common_signed_mean_v1"
 GEN_HISTORY_VERSION="verified_master_full_interval_v1"
 BRANCH_CHANNELS=tuple(ch+str(did) for ch in ("load","battery","grid") for did in (1,2))
+OFFICE_LOAD_CONTRACT="office_load_two_branch_v1"
+
+
+def office_load_window(streams,left,right):
+    """B16. Office load needs only the two inverters' Load Consumption streams, each fully
+    integrated over the same interval; a missing PV, battery or grid stream does not hide it.
+    The eight-stream balance contract is unchanged and still governs channels["load"]."""
+    duration=seconds(right-left)
+    total=D(0)
+    for did in (1,2):
+        area=integrate(streams.get((did,"load"),[]),left,right,nonnegative=True)
+        if area is None:
+            return {"contract":OFFICE_LOAD_CONTRACT,"state":"missing","mean_kw":None}
+        total+=area["positive"]-area["negative"]
+    return {"contract":OFFICE_LOAD_CONTRACT,"state":"full","mean_kw":(total*3600/duration).quantize(D("0.000000001"))}
 
 
 def aligned_source_signature(power_signature, selected, soc_bindings, generator_binding):
@@ -86,7 +101,7 @@ def build_history(streams,lo,hi,*,soc_streams=None,generator_stream=None,utc_gri
         bucket={"start":left,"end":right,"covered_seconds":coverage,
                         "expected_seconds":duration,
                         "state":"full" if complete else "partial" if coverage else "missing",
-                        "channels":channels}
+                        "channels":channels,"office_load":office_load_window(sliced,left,right)}
         if aligned:
             # Branch means use the same coverage as the combined power.
             # SOC has independent coverage but the identical time axis.
@@ -200,9 +215,11 @@ def load_history(open_db,devices,lo,hi,*,aligned=False,utc_grid=False,bucket_sec
                         and candidate["mapping_revision"] and candidate["field_key"]=="p3_0219" and candidate["unit"]=="W"):
                     generator_binding=candidate
             signature=aligned_source_signature(power_signature,selected,soc_bindings,generator_binding)
-        streams={k:query_common_points(query,b,lo,hi,now)
+        # B15: invalid quality, a non-approved revision or a missing frame/poll/fingerprint is an
+        # explicit NaN barrier, never silently joined away before integrating (as for GEN).
+        streams={k:query_common_points(query,b,lo,hi,now,strict_span=True)
                  for k,b in selected.items()}
-        soc_streams={did:query_common_points(query,b,lo,hi,now) for did,b in soc_bindings.items()} if aligned else None
+        soc_streams={did:query_common_points(query,b,lo,hi,now,strict_span=True) for did,b in soc_bindings.items()} if aligned else None
         generator_stream=(query_common_points(query,generator_binding,lo,hi,now,strict_span=True) if generator_binding else []) if aligned else None
         result=build_history(streams,lo,hi,soc_streams=soc_streams,generator_stream=generator_stream,utc_grid=utc_grid,bucket_seconds=bucket_seconds)
         if aligned:

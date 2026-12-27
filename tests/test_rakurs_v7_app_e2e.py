@@ -2254,6 +2254,8 @@ def run():
                 shared_row=live_page.locator('.product-metric-catalog [data-signal-key=load_power]')
                 assert shared_row.get_attribute("data-source-policy")=="system_pair"
                 shared_row.get_by_text("2,874",exact=True).wait_for(timeout=20000)
+                # A12: source reconciliation is collapsed under «Звірка джерел».
+                live_page.locator(".phase-reconciliation > summary",has_text="Звірка джерел").click()
                 local_diag=live_page.locator('.phase-diagnostics[data-phase-residual-state="available"]')
                 local_diag.wait_for(timeout=20000)
                 office=local_diag.locator('[data-site-metric="office"]')
@@ -2272,6 +2274,19 @@ def run():
                 assert "Лічильники обох Deye" in live_page.locator('.product-metric-catalog [data-signal-key=load_energy_today]').inner_text()
                 assert "1 000" not in counter_tile.inner_text() and "12,5" not in counter_tile.inner_text()
                 print("RAKURS_AUDIT_A01_LOAD_COUNTERS_SUM=PASS")
+                # A12: four KPI, one short quality badge each, voltage shown against 230 V.
+                kpi=live_page.locator(".product-metric-summary .product-metric-highlight")
+                kpi_keys=live_page.evaluate("""()=>[...document.querySelectorAll('.product-metric-catalog [data-signal-key]')].map(x=>x.dataset.signalKey)""")
+                expected_kpi=[k for k in ("load_power","load_energy_today","load_frequency","load_energy_total") if k in kpi_keys]
+                assert kpi.count()==len(expected_kpi)>=2, (kpi.count(), expected_kpi)
+                assert live_page.locator(".product-metric-summary .quality-badge").count()==kpi.count()
+                voltages=live_page.evaluate("""()=>[...document.querySelectorAll('.phase-summary .product-phase-row')].filter(r=>r.firstChild?.textContent==='Напруга'&&!/^—/.test(r.querySelector('strong')?.textContent||'—')).length""")
+                assert live_page.locator(".phase-summary .voltage-delta").count()==voltages
+                if voltages:
+                    assert "від 230" in live_page.locator(".phase-summary .voltage-delta").first.inner_text()
+                if voltages==3:
+                    assert "207–253 В" in live_page.locator(".phase-summary").inner_text()
+                print("RAKURS_AUDIT_A12_LOAD_PAGE=PASS")
                 server.scenario="paired-invalid"
                 live_page.wait_for_function("""()=>[...document.querySelectorAll('.product-metric-highlight')].some(el=>el.textContent.includes('Немає узгодженого пакета'))""",timeout=20000)
                 assert live_page.evaluate("""()=>savedCatalog!==null&&savedCatalog===document.querySelector('.product-metric-catalog')""")
@@ -2333,6 +2348,7 @@ def run():
                     print("RAKURS_V166_BATTERY_RUNTIME=PASS")
                     server.scenario="paired-live"
                     live_page.goto(base+"/#/grid",wait_until="load")
+                    live_page.locator(".phase-reconciliation > summary").click()
                     ratios=live_page.locator('[data-site-metric="balance"]')
                     assert "1,304 кВт" in ratios.inner_text() and "1,106 кВт" in ratios.inner_text()
                     print("RAKURS_V166_GRID_CT_BALANCES=PASS")

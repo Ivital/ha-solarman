@@ -197,7 +197,7 @@ def refresh(path,days=None):
                     "retained":previous is not None,"error":type(exc).__name__}),flush=True)
                 continue
             if kind=="energy":
-                publish_calendar_day(path,day,devices,bounds,report)
+                publish_calendar_day(path,day,devices,bounds,report,ledger_revisions(web.open_db,devices))
             if valid_report(kind,selected,devices,bounds,report):
                 reports[key][kind]={"generated_utc":generated.isoformat(),"report":report}
             print(canonical({"day":key,"kind":kind,"state":report.get("state"),
@@ -222,7 +222,7 @@ def refresh(path,days=None):
 # Separate durable, compact per-day counter ledger. Unlike the two-day
 # dashboard cache, closed days remain available for calendar aggregation.
 # Raw MySQL is authoritative; rebuild affected days after archive repair.
-LEDGER_SCHEMA="rakurs-hourly-branch-counter-ledger-v1"
+LEDGER_SCHEMA="rakurs-hourly-branch-counter-ledger-v2"
 LEDGER_MAX_BYTES=64*1024
 
 def ledger_path(path,day):
@@ -232,7 +232,9 @@ def ledger_path(path,day):
 def ledger_code_signature():
     root=Path(__file__).resolve().parent
     digest=hashlib.sha256()
-    for name in ("app.py","daily_report_cache.py","counter_estimates.py",
+    # app.py only routes the request; the hourly values come from these modules. Hashing app.py
+    # invalidated every materialized day on unrelated web releases.
+    for name in ("daily_report_cache.py","counter_estimates.py",
                  "counter_calendar.py","temporal_alignment.py","paired_snapshot.py","verified_decode.py"):
         digest.update(name.encode()+b"\\0"+(root/name).read_bytes()+b"\\0")
     return digest.hexdigest()
@@ -257,7 +259,7 @@ def compact_reading(r):
         raise ValueError("Invalid incomplete reading")
     return [state,value,seconds]
 
-def publish_calendar_day(path,day,devices,bounds,report):
+def publish_calendar_day(path,day,devices,bounds,report,revisions=None):
     from .counter_estimates import COUNTERS
     # Allow successfully calculated empty days, never timed-out/sample-capped days.
     if report.get("state") not in ("available","no_matched_intervals"):
@@ -284,7 +286,7 @@ def publish_calendar_day(path,day,devices,bounds,report):
     dest=ledger_path(path,day)
     dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     payload=canonical({"schema":LEDGER_SCHEMA,"code":ledger_code_signature(),
-        "identity":signature,"day":day.isoformat(),"cutoff":cutoff.isoformat(),
+        "identity":signature,"revisions":revisions,"day":day.isoformat(),"cutoff":cutoff.isoformat(),
         "bounds":[[utc(lo),utc(hi)] for lo,hi,*_ in bounds],"hours":hours}).encode()
     if len(payload)>LEDGER_MAX_BYTES:
         raise ValueError("Counter ledger size limit")
@@ -297,7 +299,7 @@ def publish_calendar_day(path,day,devices,bounds,report):
         if os.path.exists(name):os.unlink(name)
     return True
 
-def read_calendar_day(path,day,devices,bounds,now):
+def read_calendar_day(path,day,devices,bounds,now,revisions=None):
     from decimal import Decimal
     from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
     try:
@@ -306,7 +308,8 @@ def read_calendar_day(path,day,devices,bounds,now):
         if len(raw)>LEDGER_MAX_BYTES:return None
         entry=json.loads(raw)
         if (entry["schema"]!=LEDGER_SCHEMA or entry["code"]!=ledger_code_signature()
-                or entry["identity"]!=identity(devices) or entry["day"]!=day.isoformat()
+                or entry["identity"]!=identity(devices) or entry.get("revisions")!=revisions
+                or entry["day"]!=day.isoformat()
                 or entry["bounds"]!=[[utc(lo),utc(hi)] for lo,hi,*_ in bounds]
                 or len(entry["hours"])!=len(bounds)):
             return None
@@ -332,7 +335,7 @@ def read_calendar_day(path,day,devices,bounds,now):
     except (OSError,ValueError,TypeError,KeyError,AttributeError,ArithmeticError):
         return None
 
-def calendar_profile(path,day,period,devices,calendar,day_bounds,now=None):
+def calendar_profile(path,day,period,devices,calendar,day_bounds,now=None,revisions=None):
     from .counter_estimates import COUNTERS,profile,missing_intervals
     from .counter_calendar import hourly_windows,calendar_report
     now=datetime.now(timezone.utc) if now is None else now
@@ -354,7 +357,7 @@ def calendar_profile(path,day,period,devices,calendar,day_bounds,now=None):
         if [(lo,hi) for lo,hi,*_ in hours[offset:offset+n]]!=[(lo,hi) for lo,hi,*_ in bounds]:
             raise ValueError("Calendar day partition mismatch")
         if d<=today:
-            rows=read_calendar_day(path,d,devices,bounds,now)
+            rows=read_calendar_day(path,d,devices,bounds,now,revisions)
             if rows is None:
                 absent.append(d.isoformat())
             else:
@@ -390,16 +393,18 @@ def refresh_calendar(path,first,last):
         with web.app.app_context():
             if identity(web.parallel_registered_devices())!=expected:
                 raise ValueError("Registration changed during calendar refresh")
-        ok=publish_calendar_day(path,day,devices,web.profile_bounds(selected,"day"),report)
+        ok=publish_calendar_day(path,day,devices,web.profile_bounds(selected,"day"),report,
+                                ledger_revisions(cli_db(web),devices))
         if day<today:
             try:
-                publish_heatmap_day(path,day,devices,lambda:web.open_db(read_timeout=30))
+                publish_heatmap_day(path,day,devices,cli_db(web))
             except Exception as exc:
                 if not transient_read_error(exc):raise
                 print(canonical({"heatmap_day":day.isoformat(),"stored":False,"error":type(exc).__name__}),flush=True)
         stored+=int(ok)
         if not ok:failed.append(day.isoformat())
-        print(canonical({"calendar_day":day.isoformat(),"state":report.get("state"),"stored":ok}),flush=True)
+        print(canonical({"calendar_day":day.isoformat(),"state":report.get("state"),"stored":ok,
+                         **({"reason":report.get("reason")} if report.get("reason") else {})}),flush=True)
     print(canonical({"calendar_days_stored":stored,"failed_days":failed}),flush=True)
     return not failed
 
@@ -425,10 +430,12 @@ def site_ledger_signature(open_db,devices):
     from .paired_snapshot import physical_pair
     if physical_pair(devices) is None:
         raise ValueError("Unverified physical counter pair")
+    from . import counter_estimates as ce
+    statement_ms=getattr(open_db,"statement_ms",None) or ce.CLI_STATEMENT_MS or 1500
     db=open_db()
     try:
         with db.cursor() as cur:
-            cur.execute("SET SESSION MAX_EXECUTION_TIME=1500")
+            cur.execute("SET SESSION MAX_EXECUTION_TIME="+str(int(statement_ms)))
             cur.execute("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
             cur.execute("SELECT UTC_TIMESTAMP(6) AS cutoff")
             now=cur.fetchone()["cutoff"]
@@ -542,10 +549,11 @@ def site_calendar_profile(path,day,period,calendar,day_bounds,signature,now):
 def refresh_site_day(path,day,devices):
     from . import app as web
     from .counter_estimates import SITE_COUNTERS,load_estimates
-    signature,_=site_ledger_signature(web.open_db,devices)
+    db=cli_db(web)
+    signature,_=site_ledger_signature(db,devices)
     bounds=web.profile_bounds(datetime.combine(day,datetime.min.time()),"day")
     keys=[(slot,key) for slot in (1,2) for key in SITE_COUNTERS]
-    cutoff,results,errors=load_estimates(web.open_db,None,devices,keys,bounds,site_counters=True)
+    cutoff,results,errors=load_estimates(db,None,devices,keys,bounds,site_counters=True)
     with web.app.app_context():
         fresh=web.parallel_registered_devices()
     if site_ledger_signature(web.open_db,fresh)[0]!=signature:
@@ -565,7 +573,7 @@ def refresh_site_calendar(path,first,last):
             ok=refresh_site_day(path,day,devices)
         except Exception as exc:
             ok=False
-            print(canonical({"site_calendar_day":day.isoformat(),"error":type(exc).__name__}),flush=True)
+            print(canonical({"site_calendar_day":day.isoformat(),**error_fields(exc)}),flush=True)
         if not ok:failed.append(day.isoformat())
         print(canonical({"site_calendar_day":day.isoformat(),"stored":ok}),flush=True)
     print(canonical({"site_calendar_days_stored":(last-first).days+1-len(failed),"failed_days":failed}),flush=True)
@@ -576,19 +584,34 @@ def refresh_site_calendar(path,first,last):
 # branch-bounded-v1 heatmap computes (all six counters of both inverters). Written only by the
 # timer/CLI; the web process reads closed days from here and the open day from MySQL. An archive
 # import of a day rebuilds that day (refresh_calendar); other late writes need --heatmap-from.
-HEATMAP_SCHEMA="rakurs-heatmap-branch-day-v1"
+HEATMAP_SCHEMA="rakurs-heatmap-branch-day-v2"
 HEATMAP_MAX_BYTES=512*1024
 
 def heatmap_path(path,day):
     return Path(path).with_name("heatmap-days")/(day.isoformat()+".json")
 
-@lru_cache(maxsize=1)
 def heatmap_code_signature():
-    root=Path(__file__).resolve().parent
-    digest=hashlib.sha256()
-    for name in ("daily_report_cache.py","counter_estimates.py","temporal_alignment.py"):
-        digest.update(name.encode()+b"\0"+(root/name).read_bytes()+b"\0")
-    return digest.hexdigest()
+    # The heatmap uses the strict site-counter qualification of the balance calendar (B14).
+    return site_ledger_code()
+
+def ledger_revisions(open_db,devices):
+    """Commissioned revision families of all counters (B19); None if the pair is not verified."""
+    try:
+        return site_ledger_signature(open_db,devices)[0]
+    except ValueError:
+        return None
+
+def cli_db(web):
+    """Background refreshes may wait for cold archive pages; web requests keep their own limits."""
+    def factory(read_timeout=60):
+        return web.open_db(read_timeout=max(read_timeout,60))
+    factory.statement_ms=10000
+    return factory
+
+def error_fields(exc):
+    """Error class and MySQL error number for refresh logs (3024 = statement time limit)."""
+    code=exc.args[0] if getattr(exc,"args",None) and isinstance(exc.args[0],int) else None
+    return {"error":type(exc).__name__,**({"mysql_errno":code} if code is not None else {})}
 
 def heatmap_streams():
     from .counter_estimates import COUNTERS
@@ -626,12 +649,12 @@ def _decode_reading(r):
 def publish_heatmap_day(path,day,devices,open_db):
     from .counter_estimates import load_estimates
     from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
-    signature=identity(devices)
-    if signature is None:
+    if identity(devices) is None:
         raise ValueError("Unverified device identity")
+    signature,_=site_ledger_signature(open_db,devices)
     bounds=kyiv_day_hours(day)
     streams=heatmap_streams()
-    cutoff,results,errors=load_estimates(open_db,None,devices,streams,bounds,minute_boundaries=True)
+    cutoff,results,errors=load_estimates(open_db,None,devices,streams,bounds,site_counters=True)
     # Only a closed day whose last interval can no longer change, and never a sample-capped day.
     if errors or cutoff<bounds[-1][1]+timedelta(seconds=MAX_COUNTER_GAP_SECONDS):
         return False
@@ -651,7 +674,7 @@ def publish_heatmap_day(path,day,devices,open_db):
         if os.path.exists(name):os.unlink(name)
     return True
 
-def read_heatmap_day(path,day,devices,bounds,members):
+def read_heatmap_day(path,day,signature,bounds,members):
     """{(slot,key): hourly readings} for a valid closed day, else None. Never raises."""
     from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
     try:
@@ -660,7 +683,7 @@ def read_heatmap_day(path,day,devices,bounds,members):
         if len(raw)>HEATMAP_MAX_BYTES:return None
         entry=json.loads(raw)
         if (entry["schema"]!=HEATMAP_SCHEMA or entry["code"]!=heatmap_code_signature()
-                or entry["identity"]!=identity(devices) or entry["day"]!=day.isoformat()
+                or entry["identity"]!=signature or entry["day"]!=day.isoformat()
                 or entry["bounds"]!=[[utc(lo),utc(hi)] for lo,hi,*_ in bounds]):
             return None
         cutoff=datetime.fromisoformat(entry["cutoff"].replace("Z","+00:00")).replace(tzinfo=None)
@@ -687,21 +710,36 @@ def refresh_heatmap(path,first,last,force=False):
     if identity(devices) is None:
         raise ValueError("Expected registered pair")
     streams=heatmap_streams()
+    db=cli_db(web)
+    signature,_=site_ledger_signature(db,devices)
     stored=skipped=0;failed=[]
     for i in range((last-first).days+1):
         day=first+timedelta(days=i)
-        if not force and read_heatmap_day(path,day,devices,kyiv_day_hours(day),streams) is not None:
+        if not force and read_heatmap_day(path,day,signature,kyiv_day_hours(day),streams) is not None:
             skipped+=1;continue
         try:
-            ok=publish_heatmap_day(path,day,devices,lambda:web.open_db(read_timeout=30))
+            ok=publish_heatmap_day(path,day,devices,db)
         except Exception as exc:
             if not transient_read_error(exc):raise
             ok=False
+            print(canonical({"heatmap_day":day.isoformat(),**error_fields(exc)}),flush=True)
         stored+=int(ok)
         if not ok:failed.append(day.isoformat())
         print(canonical({"heatmap_day":day.isoformat(),"stored":ok}),flush=True)
     print(canonical({"heatmap_days_stored":stored,"heatmap_days_kept":skipped,"failed_days":failed}),flush=True)
     return not failed
+
+
+def enable_cli_limits():
+    """Background refresh only: 10 s per statement and 60 s socket reads instead of 1.5 s / 6 s."""
+    from . import app as web, counter_estimates as ce
+    ce.CLI_STATEMENT_MS=10000
+    original=web.open_db
+    if not getattr(original,"cli_limits",False):
+        def open_db(*,read_timeout=60):
+            return original(read_timeout=max(read_timeout,60))
+        open_db.cli_limits=True
+        web.open_db=open_db
 
 
 def main():
@@ -716,6 +754,9 @@ def main():
     parser.add_argument("--heatmap-through",type=date.fromisoformat)
     parser.add_argument("--heatmap-force",action="store_true")
     args=parser.parse_args()
+    # Explicit rebuilds of past days only; the periodic timer run keeps the 60 s unit limit.
+    if any(v is not None for v in (args.heatmap_from,args.calendar_from,args.site_calendar_from)):
+        enable_cli_limits()
     if args.heatmap_from is not None or args.heatmap_through is not None:
         if args.day or args.calendar_from or args.site_calendar_from or args.heatmap_from is None or args.heatmap_through is None:
             parser.error("Provide both heatmap dates only")
