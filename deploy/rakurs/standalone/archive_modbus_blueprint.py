@@ -243,8 +243,33 @@ def device_diagnostics():
         atomic_snapshot=False,firmware_semantics_verified=False,physical_state_verified=False,
         control_commands=False)
     if scope=="inverter":
-        payload["derived_losses"]=modbus_derived_summary(records,d)["losses"]
+        losses=modbus_derived_summary(records,d)["losses"]
+        losses["p3_0142"]=daily_losses(d["id"],losses.get("p3_0142"),losses.get("p3_0143"))
+        payload["derived_losses"]=losses
     return jsonify(serialize(payload))
+
+
+def daily_losses(device_id, reported, total):
+    """Replace Deye's own daily loss field (built from registers 514–536, which slave Deye No.2
+    clears during the day) with the change of the cumulative balance since Kyiv midnight."""
+    from datetime import datetime
+    from .app import one
+    from .counter_estimates import daily_loss_from_totals
+    reported=dict(reported or {"key":"p3_0142","unit":"kWh"})
+    missing={"key":"p3_0142","unit":"kWh","state":"missing","value":None,
+             "source":"total_counter_delta_from_midnight","device_daily_value":reported.get("value")}
+    if not total or total.get("state")!="available" or not total.get("observed_at_utc"):
+        return missing
+    try:
+        stamp=total["observed_at_utc"]
+        observed=(stamp if isinstance(stamp,datetime) else datetime.fromisoformat(str(stamp))).replace(tzinfo=None)
+        result=daily_loss_from_totals(one,device_id,total.get("components") or {},observed)
+    except (pymysql.MySQLError,TimeoutError,ValueError,TypeError,KeyError,ArithmeticError):
+        result=None
+    if result is None:
+        return missing
+    return {**missing,"state":"available","value":float(round(result["value"],3)),"observed_at_utc":stamp,
+            "kyiv_day":result["kyiv_day"],"day_start_values":result["day_start_values"]}
 
 def modbus_fields():
     from .app import (

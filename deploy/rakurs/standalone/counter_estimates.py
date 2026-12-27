@@ -456,3 +456,31 @@ def day_start_for(one,device_id,signal_key,observed_utc):
     a=one(DAY_START_SQL_AFTER,(device_id,start,hi,signal_key))
     pair=lambda r:None if not r else (r["at"],Decimal(str(r["value"])))
     return day_start_reading(pair(b),pair(a),start,day)
+
+
+# Daily inverter losses as the change since Kyiv midnight of the cumulative balance
+# (PV + import + discharge + generator) - (load + export + charge). Deye's own daily loss
+# field is built from the daily registers that slave Deye No.2 clears during the day.
+LOSS_TOTALS = {"p3_0141": ("pv_energy_total", 1), "p3_0134": ("grid_import_total", 1),
+               "p3_0129": ("battery_discharge_total", 1), "p3_0139": ("generator_energy_total", 1),
+               "p3_0137": ("load_energy_total", -1), "p3_0135": ("grid_export_total", -1),
+               "p3_0128": ("battery_charge_total", -1)}
+
+
+def daily_loss_from_totals(one,device_id,components,observed_utc):
+    """kWh lost since Kyiv midnight, or None when any total has no midnight value of the same day."""
+    if set(components)!=set(LOSS_TOTALS):
+        return None
+    day=kyiv_day_start(observed_utc)[1]
+    loss=Decimal(0)
+    starts={}
+    for field,(signal,sign) in LOSS_TOTALS.items():
+        start=day_start_for(one,device_id,signal,observed_utc)
+        if not start or start["kyiv_day"]!=day:
+            return None
+        delta=Decimal(str(components[field]))-Decimal(start["value"])
+        if not delta.is_finite() or delta<0:
+            return None
+        loss+=sign*delta
+        starts[signal]=start["value"]
+    return {"value":loss,"kyiv_day":day,"day_start_values":starts}

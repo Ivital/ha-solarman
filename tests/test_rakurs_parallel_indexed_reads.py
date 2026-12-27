@@ -25,7 +25,28 @@ class ParallelIndexedReadsTests(unittest.TestCase):
         self.assertEqual(result["start"],START.isoformat()+"Z")
         self.assertEqual(len(result["frames"]),1)
         self.assertEqual(result["frames"][0]["v"][4],"1.2")
-        self.assertEqual(read.call_args.args[1][-2:],(START,AT))
+        sql,params=read.call_args.args
+        self.assertEqual(params[-4:],(2,START,AT,"pv_power"))
+        self.assertEqual(len(params),24)                       # 2 devices x 3 signals x (device,start,end,key)
+        self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),6)
+        self.assertNotIn("device_id IN",sql)
+
+    def test_default_window_uses_indexed_latest_per_device_and_signal(self):
+        data=[{"t":AT,"device_id":2,"signal_key":"pv_power","v":Decimal("0.5")},
+              {"t":AT-timedelta(seconds=30),"device_id":1,"signal_key":"pv_power","v":Decimal("1.2")}]
+        with web.app.test_request_context("/api/v1/parallel/comparison"), \
+             patch.object(web,"parallel_registered_devices",return_value=DEVICES), \
+             patch.object(web,"one",return_value={"t":AT}) as one, \
+             patch.object(web,"rows",return_value=data):
+            result=parallel_routes.parallel_comparison().get_json()
+        sql,params=one.call_args.args
+        self.assertEqual(sql.count("ORDER BY m.observed_at_utc DESC LIMIT 1"),6)
+        self.assertEqual(sql.count("FORCE INDEX (PRIMARY)"),6)
+        self.assertTrue(sql.startswith("SELECT MAX(x.t) AS t FROM ("))
+        self.assertEqual(params[:2],(1,"inverter_temperature"))
+        self.assertEqual(result["end"],AT.isoformat()+"Z")
+        self.assertEqual(result["start"],START.isoformat()+"Z")
+        self.assertEqual(len(result["frames"]),2)
 
     def test_empty_explicit_window_checks_existence_without_max(self):
         url="/api/v1/parallel/comparison?start="+START.isoformat()+"Z&end="+AT.isoformat()+"Z"

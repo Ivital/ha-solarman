@@ -55,12 +55,22 @@ def parallel_comparison():
         return jsonify(empty)
     ids = [d["id"] for d in devices]
     keys = ("inverter_temperature", "output_power", "pv_power")
-    filters = (" FROM rakurs_samples m JOIN rakurs_signals s ON s.id=m.signal_id "
-               "WHERE m.device_id IN (" + ",".join(["%s"]*len(ids)) + ") "
-               "AND s.signal_key IN (%s,%s,%s) AND m.value_decimal IS NOT NULL "
-               "AND ((s.signal_key='inverter_temperature' AND s.unit IN ('°C','°С')) "
-               "OR (s.signal_key<>'inverter_temperature' AND s.unit IN ('кВт','kW'))) ")
-    args = tuple(ids) + keys
+    # One primary-key range (device, signal, time) per device and signal. A single
+    # IN() join chose the (signal, time) index with a temporary table and filesort,
+    # and the MAX() over it took about 1 s; under load both exceeded the 6 s limit.
+    pairs = [(device_id, key) for device_id in ids for key in keys]
+    unit = ("AND ((s.signal_key='inverter_temperature' AND s.unit IN ('°C','°С')) "
+            "OR (s.signal_key<>'inverter_temperature' AND s.unit IN ('кВт','kW'))) ")
+    branch = ("FROM rakurs_signals s STRAIGHT_JOIN rakurs_samples m FORCE INDEX (PRIMARY) "
+              "ON m.device_id=%s AND m.signal_id=s.id ")
+
+    def latest_sql(extra=""):
+        return " UNION ALL ".join(
+            "(SELECT m.observed_at_utc AS t " + branch + extra + "WHERE s.signal_key=%s " + unit +
+            "AND m.value_decimal IS NOT NULL ORDER BY m.observed_at_utc DESC LIMIT 1)" for _ in pairs)
+
+    def latest_args():
+        return tuple(v for device_id, key in pairs for v in (device_id, key))
     # Explicit windows already define the end. Preserve the default latest
     # anchor only when no window was supplied; never scan the full archive
     # before a bounded read whose end is known.
@@ -70,14 +80,18 @@ def parallel_comparison():
         if not 0 < (end-start).total_seconds() <= 86400:
             abort(400, description="Порівняння інверторів: період до 24 годин")
     else:
-        end = one("SELECT MAX(m.observed_at_utc) AS t" + filters, args)["t"]
+        end = one("SELECT MAX(x.t) AS t FROM (" + latest_sql() + ") AS x", latest_args())["t"]
         if end is None:
             return jsonify(empty)
         start = end - timedelta(hours=24)
-    samples = rows("SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v" +
-                   filters + "AND m.observed_at_utc BETWEEN %s AND %s ORDER BY m.observed_at_utc",
-                   args + (start, end))
-    if explicit and not samples and not one("SELECT 1 AS present" + filters + "LIMIT 1", args):
+    samples = rows(" UNION ALL ".join(
+        "SELECT m.observed_at_utc AS t,m.device_id,s.signal_key,m.value_decimal AS v " + branch +
+        "AND m.observed_at_utc BETWEEN %s AND %s WHERE s.signal_key=%s " + unit +
+        "AND m.value_decimal IS NOT NULL" for _ in pairs),
+        tuple(v for device_id, key in pairs for v in (device_id, start, end, key)))
+    samples = sorted(samples, key=lambda r: (r["t"], r["device_id"], r["signal_key"]))
+    if explicit and not samples and not one("SELECT 1 AS present FROM (" + latest_sql() + ") AS x LIMIT 1",
+                                            latest_args()):
         return jsonify(empty)
     slots = {d["id"]: int(d["slot_no"]) for d in devices}
     frames, conflicts = {}, set()

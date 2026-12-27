@@ -3884,7 +3884,7 @@ function renderInverterLossesPanel(host,initialData,slot){
       L.p3_0195?.state==="available"?"Декодер (Bat + PV1..4 − вихід AC)"+(L.p3_0195.observed_at_utc?" · "+time(L.p3_0195.observed_at_utc):""):"Немає запису");
     addCard("p3_0142","Добові втрати · p3_0142",
       L.p3_0142?.state==="available"?pretty(Number(L.p3_0142.value),2)+" кВт·год":"—",
-      L.p3_0142?.state==="available"?"Декодер (баланс доби 514–536)"+(L.p3_0142.observed_at_utc?" · "+time(L.p3_0142.observed_at_utc):""):"Немає запису");
+      L.p3_0142?.state==="available"?(L.p3_0142.source==="total_counter_delta_from_midnight"?"Приріст балансу загальних лічильників від 00:00":"Декодер (баланс доби 514–536)")+(L.p3_0142.observed_at_utc?" · "+time(L.p3_0142.observed_at_utc):""):"Немає запису");
     if(L.p3_0143?.state==="available"){
       const pct=L.p3_0143.loss_pct_with_generator!=null?" ("+pretty(Number(L.p3_0143.loss_pct_with_generator),2)+"%)":"";
       const noGen=Number(L.p3_0143.generator_kwh)>0?" · без ген.: "+pretty(Number(L.p3_0143.without_generator_kwh),2)+" кВт·год":"";
@@ -3895,7 +3895,7 @@ function renderInverterLossesPanel(host,initialData,slot){
       addCard("p3_0143","Сумарні втрати · p3_0143","—","Неповний набір лічильників");
     }
     box.replaceChildren(element("h2","","Втрати інвертора · Deye №"+slot),grid,
-      element("p","subtle","p3_0195 та p3_0142 — підтверджені фізичні записи декодера; p3_0143 обчислено на рівні читання (нуль старту й генератор не підтверджені)."));
+      element("p","subtle","p3_0195 — підтверджений фізичний запис декодера; добові втрати — приріст (PV + імпорт + розряд + генератор) − (навантаження + експорт + заряд) загальних лічильників від 00:00, бо добові регістри Deye №2 скидаються; p3_0143 обчислено на рівні читання (нуль старту й генератор не підтверджені)."));
     box.hidden=false;
   }
   paint(initialData);
