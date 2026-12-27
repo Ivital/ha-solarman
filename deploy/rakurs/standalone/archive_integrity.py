@@ -900,6 +900,7 @@ def phase_vector_values(row, q_report, scope, *, paired_power=False):
             return None
         return x if isfinite(x) and low<=x<=high else None
     phases=[]
+    tolerances=[]
     for n in range(3):
         u=number(f"u{n}",0,400)
         i=number(f"i{n}",-1000,1000)
@@ -913,6 +914,7 @@ def phase_vector_values(row, q_report, scope, *, paired_power=False):
         # Permit small RMS/rounding error (2.5% when summing non-simultaneous
         # paired External CT power across both inverters), never force invalid P/S.
         p_tol=max(1,(0.025 if paired_power and scope=="grid" else 0.005)*s) if s is not None else 0
+        tolerances.append(p_tol)
         if s is not None and s>0 and p is not None and abs(p)<=s+p_tol:
             pf=max(-1,min(1,p/s))
             abs_angle=degrees(acos(pf))
@@ -934,7 +936,9 @@ def phase_vector_values(row, q_report, scope, *, paired_power=False):
         values=[r[key] for r in phases]
         return sum(values) if None not in values else None
     p,s,q=total("p_w"),total("s_va"),total("q_var")
-    total_tol=max(1,0.025*s) if paired_power and scope=="grid" and s else 0
+    # The total is held to the very same tolerance as its phases: the sum of the per-phase allowances.
+    # Otherwise three phases each accepted at PF=1 would give an unavailable total PF.
+    total_tol=sum(tolerances) if s else 0
     pf=max(-1,min(1,p/s)) if p is not None and s and all(r["pf"] is not None or r["s_va"]==0 and r["p_w"]==0 for r in phases) and abs(p)<=s+total_tol else None
     return phases,dict(p_w=p,s_va=s,q_var=q,pf=pf,frequency_hz=number("hz",0,70))
 

@@ -1,5 +1,9 @@
 base=7a48bc704d5e944a3775ed925960f07f60a4549b
+archive_integrity.py
 common_load_profile.py
+counter_calendar.py
+counter_estimates.py
+grid_load_blueprint.py
 parallel_blueprint.py
 pv_topology_forecast.py
 static/app-parallel-twin-20261125.js
