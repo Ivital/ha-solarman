@@ -21,16 +21,20 @@ BUDGET_SECONDS=8
 # more than the interactive 1.5 s statement limit. Web requests never change it.
 CLI_STATEMENT_MS=None
 CLI_BUDGET_SECONDS=240
-# B24. Highest average power a per-inverter counter can physically integrate, from the installed
-# SUN-20K-SG05LP3 (20 kW AC nominal, parallel_support.NOMINAL_W_PER_INVERTER): twice the nominal for
-# the inverter's own ports, three times for the grid port of the CT master, which may meter both
-# inverters. A plausibility bound, not a physical calibration; values above it are barriers.
+# B24. Highest average power a per-inverter counter can plausibly integrate. Values above it are
+# barriers; this is a plausibility bound, not a calibration or an operating limit.
+# Grid: the site's permitted power, stated by the owner on 27.12.2026.
+GRID_PERMITTED_KW=100.0
+# Battery: SUN-20K-SG05LP3-EU-SM2 datasheet, 350 A maximum charge/discharge at 40-60 V. The bank of
+# six SE-G5.1 Pro-B (100 A each, 57.6 V) allows more in total, so one inverter's limit is binding.
+BATTERY_MAX_KW=350*60/1000
 def _rate_limits():
     from .parallel_support import NOMINAL_W_PER_INVERTER
-    nominal=NOMINAL_W_PER_INVERTER/1000
-    own={k:2*nominal for k in ("pv_energy_total","load_energy_total","battery_charge_total",
-                               "battery_discharge_total","generator_energy_total")}
-    return {**own,"grid_import_total":3*nominal,"grid_export_total":3*nominal}
+    # PV, load and generator ports: twice the 20 kW AC nominal.
+    port=2*NOMINAL_W_PER_INVERTER/1000
+    return {"pv_energy_total":port,"load_energy_total":port,"generator_energy_total":port,
+            "battery_charge_total":BATTERY_MAX_KW,"battery_discharge_total":BATTERY_MAX_KW,
+            "grid_import_total":GRID_PERMITTED_KW,"grid_export_total":GRID_PERMITTED_KW}
 RATE_LIMIT_KW=_rate_limits()
 COUNTERS=("pv_energy_total","load_energy_total","grid_import_total","grid_export_total",
           "battery_charge_total","battery_discharge_total")

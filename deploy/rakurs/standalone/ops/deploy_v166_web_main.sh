@@ -7,6 +7,16 @@ HELPER=$PREFIX/ops/deploy_v166_web_main.sh
 MANIFEST=$PREFIX/ops/web-release.txt
 sha_ok(){ [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 
+# Do not use `printf ... | grep -q` here: grep exits on the first match, printf then dies of
+# SIGPIPE (141) and pipefail turns a found entry into "not found" at random.
+in_plan(){
+    local f
+    for f in "${FILES[@]}"; do
+        [[ "$f" == "$1" ]] && return 0
+    done
+    return 1
+}
+
 service_unit_in_plan(){
     local f
     for f in "${FILES[@]}"; do
@@ -178,8 +188,8 @@ load_plan(){
         # release and the target runtime layout no longer manages it.
         if [[ "$BASE" == b5a994e28115a5e22601a6c6eb2f8a602a0d7048 && "$entry" == "$PREFIX/"* ]] &&
            [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'D\t'"$entry" ]]; then
-            if printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" ||
-               gituser show "$target:$PREFIX/ops/runtime-layout.json" | grep -Fq "\"${entry#"$PREFIX/"}\""; then
+            if in_plan "${entry#"$PREFIX/"}" ||
+               gituser show "$target:$PREFIX/ops/runtime-layout.json" | grep -F "\"${entry#"$PREFIX/"}\"" >/dev/null; then
                 echo "OUT_OF_SCOPE=$entry"; exit 1
             fi
             echo "REMOVED_REPO_ONLY_NOT_DEPLOYED=$entry"
@@ -271,7 +281,7 @@ load_plan(){
                 [[ "$BASE" == 92c810a3cccee920aa2fcc91b0b5f4099cfcbd9e ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 [[ "$(gituser diff --name-status "$BASE" "$target" -- "$entry")" == $'M\t'"$entry" ]]
                 [[ "$(gituser rev-parse "$target:$entry")" == 217a6e95113845df71514b7f743d712c06926f54 ]]
-                printf '%s\n' "${FILES[@]}" | grep -Fxq "rakurs-standalone.service" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                in_plan "rakurs-standalone.service" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
                 echo SYSTEMD_UNIT_DEPLOYED=rakurs-standalone.service
                 continue ;;
             "$PREFIX/audit_unified_mysql_readonly.sh"|"$PREFIX/deploy_parallel_ui.sh"|"$PREFIX/ops/runtime-layout.json"|"$PREFIX/parallel_release_manifest.txt")
@@ -304,14 +314,14 @@ load_plan(){
             "$PREFIX/ops/prepare_file_import.sh"|"$PREFIX/release_manifest.txt"|"$PREFIX/import_schema.sql"|"$PREFIX/requirements.txt"|docs/*|tests/*|"$HELPER"|"$MANIFEST"|"${PREFIX}/ops/accept_v173_wide_cycle.py"|"$PREFIX/ops/README.md"|"$PREFIX/ops/commission_c062_identity.py"|"$PREFIX/verified_decode_schema.sql"|"$PREFIX/install_pv_timer.sh"|"$PREFIX/rakurs-pv-refresh.service"|"$PREFIX/pv_topology.example.json"|"$PREFIX/PV_PROFILE.md"|"$PREFIX/POLLING_OPERATIONS_UA.md"|"$PREFIX/PV_FORECAST.md"|"$PREFIX/ops/accept_v170_live.sh"|"$PREFIX/ops/commission_load_losses.py"|"$PREFIX/ops/deploy_decoder_verified_decode_main.sh") continue ;;
         esac
         [[ "$entry" == "$PREFIX/"* ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
-        printf '%s\n' "${FILES[@]}" | grep -Fxq "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+        in_plan "${entry#"$PREFIX/"}" || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
     done
     [[ ${#PROXY_FILES[@]} == 0 || ${#PROXY_FILES[@]} == 2 ]]
     [[ ${#SERVICE_FILES[@]} == 0 || ${#SERVICE_FILES[@]} == 1 ]]
     # All three app aliases must be updated together.
     local a count=0
     for a in app-parallel-twin-20261125.js app.js app-stable-20261124.js; do
-        if printf '%s\n' "${FILES[@]}" | grep -Fxq "static/$a"; then count=$((count+1)); fi
+        if in_plan "static/$a"; then count=$((count+1)); fi
     done
     [[ "$count" == 0 || "$count" == 3 ]]
 }
