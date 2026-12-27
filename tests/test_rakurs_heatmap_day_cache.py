@@ -19,15 +19,29 @@ def reading(value, lo):
             "max_gap_seconds": 31.0, "first_at": lo, "last_at": lo + timedelta(minutes=59), "reasons": []}
 
 
+SIGNATURE = "r" * 64
+
+
 def fake_estimates(value):
-    def load(open_db, evidence, devices, requests, buckets, minute_boundaries=False):
-        assert minute_boundaries and evidence is None
+    def load(open_db, evidence, devices, requests, buckets, site_counters=False, minute_boundaries=False):
+        assert site_counters and evidence is None and not minute_boundaries   # B14: strict qualification
         return (buckets[-1][1] + timedelta(hours=3),
                 {tuple(r): [reading(value, lo) for lo, *_ in buckets] for r in requests}, {})
     return load
 
 
 class HeatmapDayCacheTests(unittest.TestCase):
+    def test_unverified_pair_reads_nothing_from_files(self):
+        with web.app.test_request_context("/api/v1/energy/heatmap"), \
+             patch.dict(web.app.config, {"TESTING": False}), \
+             patch.object(cache, "configured_path", return_value=Path("/nonexistent/daily-reports.json")), \
+             patch.object(cache, "site_ledger_signature", side_effect=ValueError("Unverified physical counter pair")), \
+             patch.object(cache, "read_heatmap_day", side_effect=AssertionError("file read")), \
+             patch.object(ce, "load_estimates", side_effect=fake_estimates("1")):
+            _, _, _, meta = grid_routes.cached_branch_heatmap(DEVICES, ce.branch_heatmap_members("pv"),
+                                                             cache.kyiv_day_hours(date(2026, 12, 7)), None)
+        self.assertEqual(meta["materialized_days"], [])
+
     def test_day_hours_match_the_month_buckets_including_dst(self):
         for month, day in (("2026-12", date(2026, 12, 7)), ("2026-10", date(2026, 10, 25)), ("2026-03", date(2026, 3, 29))):
             month_buckets = web.heatmap_month_bounds(month)
@@ -42,26 +56,29 @@ class HeatmapDayCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "daily-reports.json"
             day = date(2026, 12, 7)
+            sig = patch.object(cache, "site_ledger_signature", return_value=(SIGNATURE, None))
+            sig.start()
+            self.addCleanup(sig.stop)
             with patch.object(ce, "load_estimates", side_effect=fake_estimates("1.25")):
                 self.assertTrue(cache.publish_heatmap_day(path, day, DEVICES, None))
             bounds = cache.kyiv_day_hours(day)
-            got = cache.read_heatmap_day(path, day, DEVICES, bounds, ((1, "pv_energy_total"), (2, "pv_energy_total")))
+            got = cache.read_heatmap_day(path, day, SIGNATURE, bounds, ((1, "pv_energy_total"), (2, "pv_energy_total")))
             self.assertEqual(len(got[(2, "pv_energy_total")]), 24)
             self.assertEqual(got[(2, "pv_energy_total")][0]["value"], D("1.25"))
             self.assertEqual(got[(1, "pv_energy_total")][3]["first_at"], bounds[3][0])
-            other = [dict(d, device_key=d["device_key"] + "x") for d in DEVICES]
-            self.assertIsNone(cache.read_heatmap_day(path, day, other, bounds, ((1, "pv_energy_total"),)))
-            self.assertIsNone(cache.read_heatmap_day(path, day + timedelta(days=1), DEVICES,
+            # B19: another commissioned revision family (or registration) is another key
+            self.assertIsNone(cache.read_heatmap_day(path, day, "s" * 64, bounds, ((1, "pv_energy_total"),)))
+            self.assertIsNone(cache.read_heatmap_day(path, day + timedelta(days=1), SIGNATURE,
                                                      cache.kyiv_day_hours(day + timedelta(days=1)), ((1, "pv_energy_total"),)))
-            self.assertIsNone(cache.read_heatmap_day(path, day, DEVICES, bounds, ((1, "unknown_total"),)))
+            self.assertIsNone(cache.read_heatmap_day(path, day, SIGNATURE, bounds, ((1, "unknown_total"),)))
 
-            def open_day(open_db, evidence, devices, requests, buckets, minute_boundaries=False):
+            def open_day(open_db, evidence, devices, requests, buckets, site_counters=False, minute_boundaries=False):
                 return buckets[-1][1], {tuple(r): [reading("1", lo) for lo, *_ in buckets] for r in requests}, {}
             with patch.object(ce, "load_estimates", side_effect=open_day):
                 self.assertFalse(cache.publish_heatmap_day(path, day + timedelta(days=2), DEVICES, None))
 
-            def capped(open_db, evidence, devices, requests, buckets, minute_boundaries=False):
-                cutoff, res, _ = fake_estimates("1")(open_db, evidence, devices, requests, buckets, True)
+            def capped(open_db, evidence, devices, requests, buckets, site_counters=False, minute_boundaries=False):
+                cutoff, res, _ = fake_estimates("1")(open_db, evidence, devices, requests, buckets, site_counters=True)
                 return cutoff, res, {(2, "pv_energy_total"): "sample_limit"}
             with patch.object(ce, "load_estimates", side_effect=capped):
                 self.assertFalse(cache.publish_heatmap_day(path, day + timedelta(days=3), DEVICES, None))
@@ -71,13 +88,14 @@ class HeatmapDayCacheTests(unittest.TestCase):
         buckets = web.heatmap_month_bounds("2026-12")
         stored = {date(2026, 12, d) for d in range(1, 27)}           # 1–26 Dec materialized
 
-        def read_day(path, day, devices, bounds, wanted):
+        def read_day(path, day, signature, bounds, wanted):
+            assert signature == SIGNATURE
             return {m: [reading("2", lo) for lo, *_ in bounds] for m in wanted} if day in stored else None
         live_calls = []
 
-        def live(open_db, evidence, devices, requests, run, minute_boundaries=False):
+        def live(open_db, evidence, devices, requests, run, site_counters=False, minute_boundaries=False):
             live_calls.append((run[0][0], run[-1][1]))
-            return fake_estimates("3")(open_db, evidence, devices, requests, run, True)
+            return fake_estimates("3")(open_db, evidence, devices, requests, run, site_counters=site_counters)
 
         class Now(datetime):
             @classmethod
@@ -86,6 +104,7 @@ class HeatmapDayCacheTests(unittest.TestCase):
         with web.app.test_request_context("/api/v1/energy/heatmap?month=2026-12&metric=pv&method=branch-bounded-v1"), \
              patch.dict(web.app.config, {"TESTING": False}), patch.object(web, "datetime", Now), \
              patch.object(cache, "configured_path", return_value=Path("/nonexistent/daily-reports.json")), \
+             patch.object(cache, "site_ledger_signature", return_value=(SIGNATURE, None)), \
              patch.object(cache, "read_heatmap_day", side_effect=read_day), \
              patch.object(ce, "load_estimates", side_effect=live):
             cutoff, results, errors, meta = grid_routes.cached_branch_heatmap(DEVICES, members, buckets, None)

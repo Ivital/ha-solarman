@@ -1652,7 +1652,8 @@ def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=F
         path=cache.configured_path()
         if path is not None:
             g.read_cache_state="materialized_hourly_counter_ledger"
-            return cache.calendar_profile(path,day,period,devices,buckets,profile_bounds)
+            return cache.calendar_profile(path,day,period,devices,buckets,profile_bounds,
+                                          revisions=cache.ledger_revisions(open_db,devices))
     requests=[(1,k) for k in ce.COUNTERS]+[(2,k) for k in (ce.COUNTERS if compare else ("pv_energy_total",))]
     if calendar:
         from .counter_calendar import hourly_windows,calendar_report

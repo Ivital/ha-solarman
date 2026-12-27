@@ -281,8 +281,8 @@ def audit(query,devices,lo,hi,*,common_only=False,include_hours=True,source_cuto
     if common_only and source_cutoff is None:
         source_cutoff=query("SELECT UTC_TIMESTAMP(6) AS utc")[0]["utc"]
     for key,b in selected.items():
-        streams[key]=(query_common_points(query,b,lo,hi,source_cutoff) if common_only
-                      else query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi))
+        streams[key]=(query_common_points(query,b,lo,hi,source_cutoff,strict_span=True) if common_only
+                      else query_points(query,b,lo-timedelta(seconds=MAX_POWER_GAP),hi,strict_span=True))
     if common_only:
         from .energy_common_window import common_report
         result=common_report(streams,lo,hi,include_hours=include_hours)

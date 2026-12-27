@@ -9,7 +9,7 @@ from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta
 from decimal import Decimal
 from itertools import chain
-from .temporal_alignment import MAX_COUNTER_GAP_SECONDS
+from .temporal_alignment import MAX_COUNTER_GAP_SECONDS, implausible_step
 
 HOUR=timedelta(hours=1)
 WINDOW=timedelta(seconds=30)
@@ -41,7 +41,7 @@ def _revision(r):
     return r
 
 
-def ledger(opening,closing,cutoff,boundaries,observations=()):
+def ledger(opening,closing,cutoff,boundaries,observations=(),max_kw=None):
     """Return disjoint observed spans plus missing/ongoing/future hours.
 
     boundaries: (scheduled_hour, actual_read_at, Decimal kWh, revision).
@@ -102,6 +102,8 @@ def ledger(opening,closing,cutoff,boundaries,observations=()):
                     barriers.add("mapping_change")
                 elif v<last_value:
                     barriers.add("counter_decrease")
+                elif implausible_step(last_value,v,int((t-last_at).total_seconds()*1000000),max_kw):
+                    barriers.add("implausible_rate")
                 if (t-last_at).total_seconds()>MAX_COUNTER_GAP_SECONDS:
                     uncertain.add("telemetry_gap")
             last_at,last_value,last_revision=t,v,rev

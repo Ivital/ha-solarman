@@ -63,7 +63,19 @@ def counter_value(value,unit):
         return None
 
 
-def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECONDS):
+# B24. One quantum of a Deye 0.1 kWh counter on each endpoint: a single step of a slowly
+# changing counter is never itself a physical-rate violation.
+COUNTER_QUANTUM_KWH=Decimal("0.2")
+
+
+def implausible_step(v0,v1,dt_us,max_kw):
+    """True when a counter rises faster than the device can deliver (plus two counter quanta)."""
+    if max_kw is None or v0 is None or v1 is None or v1<=v0:
+        return False
+    return v1-v0>Decimal(str(max_kw))*Decimal(dt_us)/Decimal(3600000000)+COUNTER_QUANTUM_KWH
+
+
+def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECONDS,max_kw=None):
     """Intersect adjacent counter segments with contiguous calendar buckets.
 
     Each positive-duration valid segment contributes only its overlap.
@@ -71,6 +83,8 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
     coverage; missing time is never extrapolated. An exact reading at a
     boundary is not an interpolated reading. Future buckets stay separate.
     Partial results expose observed/estimated covered energy, not total energy.
+    max_kw (B24): a rise above the device's physical rate is a barrier ("implausible_rate"),
+    never averaged into a bucket; the raw samples stay in the archive.
     """
     if not 0<max_gap_seconds<=MAX_COUNTER_GAP_SECONDS:
         raise ValueError("Invalid counter gap")
@@ -96,7 +110,8 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
         if dt<=0:raise ValueError("Nonpositive segment")
         reason=("invalid" if v0 is None or v1 is None else
                 "mapping_change" if rev0!=rev1 else
-                "reset" if v1<v0 else "gap" if dt>gap_us else None)
+                "reset" if v1<v0 else "gap" if dt>gap_us else
+                "implausible_rate" if implausible_step(v0,v1,dt,max_kw) else None)
         while j<len(buckets) and buckets[j][1]<=t0:j+=1
         k=j
         while k<len(buckets) and buckets[k][0]<t1:
@@ -132,7 +147,7 @@ def counter_intervals(points,buckets,cutoff,max_gap_seconds=MAX_COUNTER_GAP_SECO
         if lo>=cutoff:state="future"
         elif covered==duration:state="estimated" if row["interpolated"] else "exact"
         elif covered:state="partial"
-        elif "invalid" in row["reasons"]:state="invalid"
+        elif "invalid" in row["reasons"] or "implausible_rate" in row["reasons"]:state="invalid"
         elif "reset" in row["reasons"]:state="reset"
         else:state="missing"
         out.append({"state":state,"value":row["covered_kwh"] if state in ("exact","estimated") else None,
