@@ -219,6 +219,15 @@ def forecast_unavailable(reason, retry_at=None):
         result["retry_at_utc"]=datetime.fromtimestamp(retry_at,timezone.utc).isoformat().replace("+00:00","Z")
     return result
 
+def archive_met(hours, issued_at):
+    """Best-effort copy of a fresh MET issue into the forecast archive."""
+    import sqlite3
+    from . import forecast_archive
+    try:
+        forecast_archive.record_met(hours, issued_at)
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        pass
+
 def met_forecast(config, now):
     """One shared disk cache for Gunicorn workers; honor Expires and 304."""
     lat=trunc(config["latitude"]*10000)/10000
@@ -253,8 +262,9 @@ def met_forecast(config, now):
                         with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:raw=stream.read(2_000_001)
                     if len(raw)>2_000_000:raise ValueError("MET payload too large")
                     payload=json.loads(raw)
-                    model_met(payload,now)
+                    issued_hours=model_met(payload,now)
                     cached={"identity":identity,"payload":payload,"at":now,"attempted_at":now,"next":met_next_request(response.headers,now),"modified":response.headers.get("Last-Modified"),"error":False}
+                    archive_met(issued_hours,now)
             except HTTPError as exc:
                 if exc.code==304 and cached.get("payload"):
                     cached.update(next=met_next_request(exc.headers,now),error=False,reason_code=None)

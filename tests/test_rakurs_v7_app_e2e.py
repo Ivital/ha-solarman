@@ -786,6 +786,17 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/v1/weather/pv-forecast/accuracy":
             pairs=[{"start":"2025-01-01T00:00:00Z","end":"2025-01-01T01:00:00Z","archive_kwh":2,"forecast_kwh":3,"error_kwh":1}]
             self.reply({"state":"available","history_state":"available","history_diagnostics":{"snapshot_count":2,"last_issued_at_utc":MEASURED,"absolute_capacity_slots":[1],"slots":[{"slot":1,"completed_hours":1,"future_hours":2},{"slot":2,"completed_hours":0,"future_hours":0}]},"arrays":[{"slot":1,"completed_hours":24,"forecast_hours":1,"matched_hours":1,"archive_kwh":2,"forecast_kwh":3,"mae_kwh":1,"rmse_kwh":1,"bias_kwh":1,"wape_pct":50,"pairs":pairs},{"slot":2,"completed_hours":24,"forecast_hours":0,"matched_hours":0,"archive_kwh":None,"forecast_kwh":None,"mae_kwh":None,"rmse_kwh":None,"bias_kwh":None,"wape_pct":None,"pairs":[]}]})
+        elif path == "/api/v1/weather/forecast-archive":
+            assert args.get("lead")==["3"] and args.get("period")==["day"],args
+            def hour(i,state,forecast,actual,status):
+                start=f"2025-01-01T{i:02d}:00:00Z";end=f"2025-01-01T{i+1:02d}:00:00Z" if i<23 else "2025-01-02T00:00:00Z"
+                return {"start":start,"end":end,"label":f"{(i+2)%24:02d}:00","local_key":f"{(i+2)%24:02d}:00+0200","state":state,"selection":"prior_lead" if state=="completed" else "latest",
+                        "forecast":{"1":forecast,"2":None},"forecast_kwh":forecast,"actual":{"1":{"kwh":actual,"status":status,"boundary_offsets_seconds":[2.1,4.0] if status=="full" else None},"2":{"kwh":None,"status":status}},
+                        "actual_kwh":actual,"pv_weather":{"ghi_wh_m2":120,"temperature_c":-1.5},"met":{"temperature_c":-2.0,"cloud_pct":80,"precipitation_mm":0},"nasa":None}
+            hours=[hour(i,"completed",1.2,1.0,"full") if i<9 else hour(i,"completed",0.8,None,"missing") if i<12 else hour(i,"future",0.5,None,"future") for i in range(24)]
+            self.reply({"state":"available","date":args["date"][0],"timezone":"Europe/Kyiv","min_lead_hours":3,"boundary_tolerance_seconds":30,
+                        "archive":{"state":"available","first_pv_issue_utc":MEASURED},"counter_state":"available","nasa_state":"unavailable",
+                        "summary":{"matched_hours":9,"forecast_kwh":10.8,"actual_kwh":9,"mae_kwh":0.2,"wape_pct":20},"archive_provenance_verified":False,"hours":hours})
         elif path == "/api/v1/weather/pv-comparison":
             if scenario=="paired-live" and args.get("basis")==["geometry_plane"]:
                 assert args.get("coverage")==["completed-v1"] and args.get("thermal")==["1"],args
@@ -1985,10 +1996,15 @@ def run():
                     assert page.locator("#rv7-engineering").count()==1 and page.locator("#rv7-engineering").get_attribute("open") is None
                     assert page.evaluate("()=>{const e=document.querySelector('#rv7-engineering');const host=e.closest('.overview-engineering-host')||e;let n=host;while(n&&n.parentElement&&n.parentElement.tagName!=='MAIN')n=n.parentElement;return !!n&&!n.nextElementSibling}")
                     assert page.locator(".rv7-tab").count()==0 and page.locator(".rv7-shortcuts").count()==0
-                    assert "Дані оновлено" in page.locator(".rv7-freshness").inner_text()
+                    fresh_text=page.locator(".rv7-freshness").inner_text()
+                    assert "оновлено" in fresh_text and "Опитування активне" in fresh_text
+                    assert page.locator(".rv7-freshness-state").inner_text() in ("Дані свіжі","Дані застаріли")
                     assert page.locator(".rv7-chart-gear").count()==1
                     page.wait_for_function("document.querySelector('[data-gap-count]')!==null")
-                    assert page.locator(".rv7-autonomy-heading strong").inner_text()=="Оцінка автономності АКБ"
+                    page.wait_for_function("document.querySelectorAll('.rv7-series-key').length>=2")
+                    assert page.locator(".rv7-series-key[data-key=gap]").first.inner_text()=="прогалина зв’язку"
+                    assert page.locator(".rv7-series-key[data-key=tail]").first.inner_text()=="попередній хвіст (поточна хвилина)"
+                    assert page.locator(".rv7-autonomy-heading strong").inner_text()=="Автономність АКБ"
                     assert page.locator(".overview-weather-day[data-day-role=tomorrow]").count()==1
                     assert page.locator(".overview-forecast-peak").count()==2
                     assert page.locator(".overview-forecast-updated").count()==1
@@ -2001,6 +2017,10 @@ def run():
                         compare.get_by_role("button",name="Порівняти",exact=True).click()
                         compare.locator(".overview-forecast-compare-row").first.wait_for(timeout=15000)
                         assert "PV №1" in compare.inner_text() and "WAPE" in compare.inner_text()
+                        compare.locator(".overview-forecast-archive-table tbody tr").first.wait_for(timeout=15000)
+                        assert compare.locator(".overview-forecast-archive-table tbody tr").count()==24
+                        assert "обрив зв’язку або живлення" in compare.inner_text() and "хмарність 80" in compare.inner_text()
+                        assert compare.locator(".settings-field select").input_value()=="3" and "Прогноз, виданий щонайменше за" in compare.inner_text()
                         assert page.locator(".rv7-diagnostic-links a").count()==3 and page.locator(".rv7-diagnostic-links a",has_text="Автономність АКБ").count()==0
                         grid_report=page.locator(".overview-grid-report")
                         grid_report.locator("summary").click()

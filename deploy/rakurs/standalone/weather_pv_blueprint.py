@@ -222,8 +222,9 @@ def solar_poa_optimize():
 
 def solar_pv_comparison():
     from .app import (
-        datetime, energy_profile_request, hourly_counter_rows, parallel_registered_devices,
-        profile_bounds, profile_counter_rows, pv_resource_comparison, serialize,
+        COUNTER_BOUNDARY_TOLERANCE, datetime, energy_profile_request, hourly_counter_rows,
+        parallel_registered_devices, profile_bounds, profile_counter_rows,
+        pv_resource_comparison, serialize,
     )
     import sqlite3
     from .solar_resource import optimization_parameters,hourly_potential
@@ -260,17 +261,19 @@ def solar_pv_comparison():
     counters={}
     read=hourly_counter_rows if period=="day" else profile_counter_rows
     for d in devices:
-        for r in read(d["id"],["pv_energy_total"],buckets):
+        # Scheduled boundary reads land 0-15 s after the hour: accept them.
+        for r in read(d["id"],["pv_energy_total"],buckets,tolerance=COUNTER_BOUNDARY_TOLERANCE):
             counters[(d["id"],int(r["bucket"]))]=r
     return jsonify(serialize({"period":period,"date":day.date().isoformat(),
         **({"resource_state":resource_state} if cutoff is not None else {}),
-        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff)}))
+        **pv_resource_comparison(buckets,devices,counters,potential,params,cutoff=cutoff,tolerance=COUNTER_BOUNDARY_TOLERANCE)}))
 
 def solar_pv_topology_history():
     """Fixed installed-topology reference; separate from editable scenarios."""
     from .app import (
-        LOGGER, datetime, energy_profile_request, hourly_counter_batch_rows,
-        parallel_registered_devices, profile_bounds, pv_resource_comparison, serialize,
+        COUNTER_BOUNDARY_TOLERANCE, LOGGER, datetime, energy_profile_request,
+        hourly_counter_batch_rows, parallel_registered_devices, profile_bounds,
+        pv_resource_comparison, serialize,
     )
     import sqlite3
     from . import pv_topology_forecast as tf, pv_profile as pv, solar_forecast as weather
@@ -317,9 +320,9 @@ def solar_pv_topology_history():
         try:
             devices=parallel_registered_devices()
             counters={}
-            for r in hourly_counter_batch_rows([(d["id"],["pv_energy_total"]) for d in devices],completed):
+            for r in hourly_counter_batch_rows([(d["id"],["pv_energy_total"]) for d in devices],completed,tolerance=COUNTER_BOUNDARY_TOLERANCE):
                 counters[(r["device_id"],int(r["bucket"]))]=r
-            comparison=pv_resource_comparison(completed,devices,counters,potential,params,cutoff=cutoff)
+            comparison=pv_resource_comparison(completed,devices,counters,potential,params,cutoff=cutoff,tolerance=COUNTER_BOUNDARY_TOLERANCE)
         except (pymysql.MySQLError,ValueError,TimeoutError,ArithmeticError,KeyError,TypeError):
             LOGGER.warning("Physical PV historical counter comparison unavailable")
     return jsonify(serialize({**base,**report,"counter_comparison":comparison}))
@@ -365,8 +368,8 @@ def solar_poa_compare():
 
 def independent_pv_forecast_accuracy():
     from .app import (
-        datetime, energy_profile_request, hourly_counter_rows, parallel_registered_devices,
-        profile_bounds, pv_forecast_accuracy_report, serialize,
+        COUNTER_BOUNDARY_TOLERANCE, datetime, energy_profile_request, hourly_counter_rows,
+        parallel_registered_devices, profile_bounds, pv_forecast_accuracy_report, serialize,
     )
     from .pv_forecast import forecast_history_details,LEAD_BANDS
     day,period=energy_profile_request()
@@ -384,7 +387,7 @@ def independent_pv_forecast_accuracy():
     counters={}
     if any((slot,int(lo.replace(tzinfo=timezone.utc).timestamp())) in predictions for slot in (1,2) for lo,_,_,_ in buckets):
         for d in devices:
-            for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets):
+            for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets,tolerance=COUNTER_BOUNDARY_TOLERANCE):
                 counters[(d["id"],int(r["bucket"]))]=r
     from .solar_forecast import load_config as load_site_config
     try:
@@ -392,9 +395,108 @@ def independent_pv_forecast_accuracy():
         location=(site["latitude"],site["longitude"]) if site else None
     except (OSError,ValueError,TypeError,KeyError):
         location=None
-    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics,location)
+    report=pv_forecast_accuracy_report(buckets,devices,counters,predictions,now,lead_band,diagnostics,location,COUNTER_BOUNDARY_TOLERANCE)
     return jsonify(serialize({"date":day.date().isoformat(),"from_date":first.date().isoformat(),
         "days":days,"history_state":state,"history_diagnostics":diagnostics,**report}))
+
+def forecast_archive_day():
+    """One Kyiv day: archived forecast issued in advance beside measured PV.
+
+    Forecast per hour: completed hours use the latest issue made at least
+    lead hours before the hour; other hours the latest issue so far. Fact:
+    pv_energy_total per inverter between the scheduled boundary reads (within
+    COUNTER_BOUNDARY_TOLERANCE after each hour). Reasons are reported per hour
+    so the page can say why an hour has no fact (no reads: link or power gap).
+    """
+    from .app import (
+        COUNTER_BOUNDARY_TOLERANCE, LOGGER, datetime, energy_profile_request, hourly_counter_rows,
+        parallel_registered_devices, profile_bounds, profile_reading, counter_window,
+        counter_window_complete, serialize,
+    )
+    import sqlite3
+    from . import forecast_archive
+    day,period=energy_profile_request()
+    if period!="day":abort(400,description="Архів прогнозу: лише доба")
+    lead=request.args.get("lead","3")
+    if lead not in ("1","3","6","12","24"):abort(400,description="Некоректний горизонт прогнозу")
+    lead=int(lead)
+    now=datetime.now(timezone.utc).timestamp()
+    buckets=profile_bounds(day,"day")
+    starts=[int(lo.replace(tzinfo=timezone.utc).timestamp()) for lo,_,_,_ in buckets]
+    try:
+        archive=forecast_archive.day_forecasts(starts,now,lead)
+    except (OSError,ValueError,sqlite3.Error):
+        archive={"state":"unavailable","hours":{}}
+    devices=[]
+    counters={}
+    counter_state="available"
+    completed=[(i,b) for i,b in enumerate(buckets) if b[1].replace(tzinfo=timezone.utc).timestamp()<=now]
+    if completed:
+        try:
+            devices=parallel_registered_devices()
+            for d in devices:
+                for r in hourly_counter_rows(d["id"],["pv_energy_total"],buckets,tolerance=COUNTER_BOUNDARY_TOLERANCE):
+                    counters[(d["id"],int(r["bucket"]))]=r
+        except (pymysql.MySQLError,ValueError,TimeoutError) as exc:
+            LOGGER.warning("Forecast archive counter read unavailable: %s",type(exc).__name__)
+            counter_state="unavailable"
+    slots={d["slot_no"]:d["id"] for d in devices}
+    nasa={}
+    nasa_state="not_imported"
+    try:
+        from .weather_history import report as nasa_report
+        history=nasa_report(day.date(),"day")
+        nasa_state=history.get("state","unavailable")
+        for b in history.get("buckets",[]):
+            if b.get("temperature_c") is not None or b.get("ghi_wh_m2") is not None:
+                nasa[forecast_archive.stamp_of(b["start"])]={"temperature_c":b.get("temperature_c"),"ghi_wh_m2":b.get("ghi_wh_m2"),
+                    "precipitation_mm":b.get("precipitation_mm"),"wind_ms":b.get("wind_ms")}
+    except (OSError,ValueError,sqlite3.Error,KeyError,TypeError):
+        nasa_state="unavailable"
+    hours=[]
+    totals={"matched_hours":0,"forecast_kwh":0.,"actual_kwh":0.}
+    for i,(lo,hi,label,local_key) in enumerate(buckets):
+        start=starts[i]
+        end=start+3600
+        state="completed" if end<=now else "ongoing" if start<=now else "future"
+        chosen=archive.get("hours",{}).get(start) or {}
+        pv=chosen.get("pv") or {}
+        actual={}
+        for slot in (1,2):
+            entry={"kwh":None,"status":state if state!="completed" else "missing","boundary_offsets_seconds":None}
+            if state=="completed":
+                if counter_state!="available":entry["status"]="unavailable"
+                elif slot not in slots:entry["status"]="device_unregistered"
+                else:
+                    reading=profile_reading(counters.get((slots[slot],i)),lo,hi,COUNTER_BOUNDARY_TOLERANCE)
+                    window=counter_window(reading)
+                    if reading["status"]=="full" and counter_window_complete(window,lo,hi,COUNTER_BOUNDARY_TOLERANCE):
+                        entry.update(kwh=float(window[2]),status="full",boundary_offsets_seconds=reading.get("boundary_offsets_seconds"))
+                    else:
+                        entry["status"]=reading["status"] if reading["status"]!="full" else "invalid_window"
+            actual[str(slot)]=entry
+        forecast_parts=[(pv.get(s) or {}).get("forecast_kwh") for s in (1,2)]
+        forecast_kwh=sum(forecast_parts) if all(v is not None for v in forecast_parts) else None
+        actual_parts=[actual[str(s)]["kwh"] for s in (1,2)]
+        actual_kwh=sum(actual_parts) if all(v is not None for v in actual_parts) else None
+        if forecast_kwh is not None and actual_kwh is not None and chosen.get("selection")=="prior_lead":
+            totals["matched_hours"]+=1;totals["forecast_kwh"]+=forecast_kwh;totals["actual_kwh"]+=actual_kwh
+        hours.append({"start":lo,"end":hi,"label":label,"local_key":local_key,"state":state,
+                      "selection":chosen.get("selection"),
+                      "forecast":{str(s):pv.get(s) for s in (1,2)},"forecast_kwh":forecast_kwh,
+                      "actual":actual,"actual_kwh":actual_kwh,
+                      "pv_weather":chosen.get("pv_weather"),"met":chosen.get("met"),"nasa":nasa.get(start)})
+    n=totals["matched_hours"]
+    errors=[abs(h["forecast_kwh"]-h["actual_kwh"]) for h in hours
+            if h["forecast_kwh"] is not None and h["actual_kwh"] is not None and h["selection"]=="prior_lead"]
+    summary={"matched_hours":n,"forecast_kwh":totals["forecast_kwh"] if n else None,"actual_kwh":totals["actual_kwh"] if n else None,
+             "mae_kwh":sum(errors)/n if n else None,
+             "wape_pct":100*sum(errors)/totals["actual_kwh"] if n and totals["actual_kwh"]>0 else None}
+    meta={k:v for k,v in archive.items() if k!="hours"}
+    return jsonify(serialize({"date":day.date().isoformat(),"timezone":"Europe/Kyiv","min_lead_hours":lead,
+        "boundary_tolerance_seconds":COUNTER_BOUNDARY_TOLERANCE.total_seconds(),
+        "archive":meta,"counter_state":counter_state,"nasa_state":nasa_state,
+        "summary":summary,"hours":hours,"archive_provenance_verified":False}))
 
 def independent_pv_forecast():
     from .pv_forecast import forecast, peek_forecast
@@ -598,6 +700,12 @@ blueprint.add_url_rule(
     "/api/v1/weather/pv-forecast/accuracy",
     endpoint="independent_pv_forecast_accuracy",
     view_func=independent_pv_forecast_accuracy,
+    methods=["GET"],
+)
+blueprint.add_url_rule(
+    "/api/v1/weather/forecast-archive",
+    endpoint="forecast_archive_day",
+    view_func=forecast_archive_day,
     methods=["GET"],
 )
 blueprint.add_url_rule(

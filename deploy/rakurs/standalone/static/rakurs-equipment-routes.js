@@ -1651,7 +1651,7 @@ function renderForecastAccuracy(cycle,host,archiveDay){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)+(value==null?"":" "+unit)));tiles.appendChild(tile);
         }
         add(out,element("h3","","Сумарна точність СЕС"),element("p","subtle",site.matched_hours+" / "+site.completed_hours+" спільних завершених годин · однаковий випуск прогнозу · точні межі лічильників · без пропусків понад 300 с. Фізична межа обліку не підтверджена."),tiles);
-        const reasons={missing_pair_forecast:"немає прогнозу пари",different_forecast_issue:"різні випуски",physical_pair_unverified:"непідтверджена пара",missing_exact_counter_pair:"немає повних годин обох лічильників",counter_gap_over_300s:"пропуск або невідомий інтервал лічильника"};
+        const reasons={missing_pair_forecast:"немає прогнозу пари",different_forecast_issue:"різні випуски",physical_pair_unverified:"непідтверджена пара",missing_exact_counter_pair:"немає повних годин обох лічильників",missing_counter_pair:"немає межових відліків обох лічильників",counter_gap_over_300s:"пропуск або невідомий інтервал лічильника"};
         const rejected=Object.entries(site.excluded||{}).map(([k,v])=>(reasons[k]||k)+": "+v).join(" · ");
         if(rejected)out.appendChild(element("p","subtle","Виключено: "+rejected));
         const daylight=site.daylight;
