@@ -1480,6 +1480,29 @@
   }
   drawRanges();fetchSeries();
  }
+ // Freshness of the header strip. The page learns about new polls only on its own refresh
+ // (app.js, every PAGE_REFRESH_MS), so data that was fresh when fetched ages past the poll
+ // interval before the next refresh. Stale only when it is older than the slower of the poll
+ // interval and FRESH_DATA_MS, plus one page refresh. The newest known stamp wins: the
+ // collector's last success or the overview frame, whichever is later.
+ const FRESH_DATA_MS=30000,PAGE_REFRESH_MS=30000;
+ function utcMs(value){
+  if(value===null||value===undefined||value==="")return NaN;
+  const text=String(value).replace(" ","T");
+  return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(text)?text:text+"Z");
+ }
+ function freshnessVerdict({collector,snapshot,nowMs}={}){
+  const collectorMs=utcMs(collector?.last_success_utc);
+  // The overview frame keeps its own stamp; an old frame is simply judged stale by its age.
+  const liveMs=snapshot?utcMs(snapshot.updated_at_utc):NaN;
+  const known=[collectorMs,liveMs].filter(Number.isFinite);
+  const stampMs=known.length?Math.max(...known):NaN;
+  const intervalMs=Number(collector?.interval_seconds)>0?Number(collector.interval_seconds)*1000:0;
+  const limitMs=Math.max(FRESH_DATA_MS,intervalMs)+PAGE_REFRESH_MS;
+  const now=Number.isFinite(nowMs)?nowMs:Date.now();
+  const ageMs=Number.isFinite(stampMs)?Math.max(0,now-stampMs):NaN;
+  return {stampMs,ageMs,limitMs,fresh:Number.isFinite(ageMs)&&ageMs<=limitMs};
+ }
  function render(host,config={}){
   if(!M)throw Error("RakursV7Model not loaded");
   const last=handlers.get(host);
@@ -1506,20 +1529,21 @@
   const statusDate=h("span","rv7-pill rv7-status-date",snap.updated_at_utc?M.uiTime(snap.updated_at_utc):"");
   statuses.appendChild(statusDate);
   // Mockup item 6: one strip — freshness state, age and clock, polling state, poll error share.
-  // Green only while the last successful poll is no older than FRESH_DATA_MS.
-  const FRESH_DATA_MS=30000;
+  // The verdict comes from freshnessVerdict(): newest of the collector's last success and the
+  // live frame, judged against the poll interval plus the page's own 30 s refresh cycle.
   const freshness=h("span","rv7-pill rv7-freshness");freshness.setAttribute("role","status");
   const freshState=h("span","rv7-freshness-state"),freshAge=h("span","rv7-freshness-age"),freshPoll=h("span","rv7-freshness-poll"),freshErrors=h("span","rv7-freshness-errors");
   put(freshness,freshState,freshAge,freshPoll,freshErrors);
   const freshClock=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
   const ageWords=ms=>{const sec=Math.max(0,Math.round(ms/1000));return sec<90?sec+" с тому":sec<5400?Math.round(sec/60)+" хв тому":Math.round(sec/3600)+" год тому";};
   const paintFreshness=()=>{
-   const stamp=Date.parse(config.status?.collector?.last_success_utc?String(config.status.collector.last_success_utc).replace(" ","T")+(/[zZ]|[+-]\d\d:?\d\d$/.test(String(config.status.collector.last_success_utc))?"":"Z"):snap.updated_at_utc);
+   const verdict=freshnessVerdict({collector:config.status?.collector,snapshot:snap,nowMs:Date.now()});
+   const stamp=verdict.stampMs;
    const share=config.status?.collector?.poll_error_1h;
    const hasShare=!!share&&Number.isFinite(Number(share.share_pct));
    if(Number.isFinite(stamp)){
-    const age=Date.now()-stamp,fresh=age<=FRESH_DATA_MS;
-    freshness.dataset.fresh=String(fresh);
+    const age=verdict.ageMs,fresh=verdict.fresh;
+    freshness.dataset.fresh=String(fresh);freshness.dataset.limitSeconds=String(Math.round(verdict.limitMs/1000));
     freshState.textContent=fresh?"Дані свіжі":"Дані застаріли";
     freshAge.textContent="оновлено "+ageWords(age)+" · "+freshClock.format(new Date(stamp));freshAge.hidden=false;
    }else{
@@ -1528,7 +1552,8 @@
    freshPoll.textContent=config.status?.collector?.enabled===false?"Опитування вимкнено":"Опитування активне";
    freshErrors.textContent=hasShare?"Помилок за годину "+M.uiNumber(Number(share.share_pct),2)+" %":"";freshErrors.hidden=!hasShare;
    freshness.hidden=!Number.isFinite(stamp)&&!hasShare;
-   freshness.title=share?"Запитів за останню годину: "+share.requests+"; невдалих: "+share.failed+". Невдалий запит — таймаут або відмова шлюзу, дані з нього не отримано.":"";
+   const limitNote=Number.isFinite(stamp)?"Свіжі — останнє успішне опитування не старше "+Math.round(verdict.limitMs/1000)+" с (інтервал опитування плюс оновлення сторінки що 30 с).":"";
+   freshness.title=[share?"Запитів за останню годину: "+share.requests+"; невдалих: "+share.failed+". Невдалий запит — таймаут або відмова шлюзу, дані з нього не отримано.":"",limitNote].filter(Boolean).join(" ");
   };
   paintFreshness();scope.ageTimer=root.setInterval(paintFreshness,5000);scope.paintFreshness=paintFreshness;
   statuses.appendChild(freshness);
@@ -1970,7 +1995,7 @@
  function enabled(){
   return true;
  }
- root.RakursV7=Object.freeze({centralStatus,render,enabled,geometry,diagram,fitChart,
+ root.RakursV7=Object.freeze({centralStatus,render,enabled,geometry,diagram,fitChart,freshnessVerdict,
    seekMinute:at=>Array.from(activeScopes).some(s=>s.seekMinute?.(at)),
    highlightEnergyInterval:(host,range)=>handlers.get(host)?.highlightInterval?.(range)===true,
    canAutoRefresh:()=>mode==="overview"&&Array.from(activeScopes).some(s=>s.canAutoRefresh?.()),
