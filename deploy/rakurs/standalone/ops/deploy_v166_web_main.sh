@@ -161,6 +161,14 @@ load_plan(){
                     *) echo UNSUPPORTED_MONITOR_TRANSITION; exit 1 ;;
                 esac
                 MONITOR=1 ;;
+            telemetry_quality.py)
+                # Imported by the alert monitor. Exact transition only: the
+                # binding SELECT also reads identity variants (C060 -> C062),
+                # so approved variant evidence is no longer seen as missing.
+                [[ "$BASE" == 8d372ea48f0ec7cbc919d8352ec3858653752a3b ]] || { echo "OUT_OF_SCOPE=$entry"; exit 1; }
+                [[ "$(gituser rev-parse "$BASE:$PREFIX/$entry")" == e936773e571537697ee234766a2ccaa4d690e8e4 ]]
+                [[ "$(gituser rev-parse "$target:$PREFIX/$entry")" == 347eeeba473333d6a490c8e44aa56bb3b42175da ]]
+                MONITOR=1 ;;
             static/*)
                 [[ "$entry" =~ ^static/[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(js|css)$ ]] ;;
             *) echo "UNSUPPORTED_WEB_FILE=$entry"; exit 1 ;;

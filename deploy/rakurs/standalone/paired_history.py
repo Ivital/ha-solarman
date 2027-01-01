@@ -63,6 +63,9 @@ def project(devices,batch,frames,raw,evidence,lo,hi):
             "devices":result,"totals":balance["totals"],
             "bms_current":r["devices"][0]["fields"].get("p3_0119"),
             "generator_power_master":r["devices"][0]["fields"].get("p3_0219"),
+            # Inverter conversion losses from the same verified frames, per
+            # device in slot order. Optional: a missing report is null, never 0.
+            "inverter_losses":[d["fields"].get("p3_0195") for d in r["devices"]],
             "aggregation_verified":False,"estimated":True}
 
 

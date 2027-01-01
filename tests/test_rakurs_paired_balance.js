@@ -148,6 +148,22 @@ for(const edit of [p=>delete p.devices[0].fields.p3_0219,p=>p.devices[0].fields.
  assert.equal(M.archivePairBalance(parsed.archivePairs[0]).state,"available");
  assert.equal(M.archiveTopologyBalance(parsed.archivePairs[0]).state,"missing");
  console.log("RAKURS_V164_7_MASTER_GEN_BALANCE=PASS");
+ // Archived p3_0195: both devices, this batch's frames, inside its span.
+ assert.equal(M.archivePairLosses(parsed.archivePairs[0]),null);
+ const rev="c".repeat(64),lossRow=(i,v)=>({value:v,unit:"W",frame_id:p.frame_ids[i],observed_at_utc:i?last:first,mapping_revision:rev});
+ report.points[0].inverter_losses=[lossRow(0,166),lossRow(1,151)];
+ parsed=await M.loadPairedHistory(async()=>report,lo,hi);
+ const archived=M.archivePairLosses(parsed.archivePairs[0]);
+ assert.ok(Math.abs(archived.kw-.317)<1e-9);
+ assert.deepEqual([...archived.parts],[.166,.151]);
+ assert.equal(M.archivePairLosses({...parsed.archivePairs[0]}),null);
+ for(const edit of [l=>l[1]=null,l=>l[0].frame_id=999,l=>l[0].unit="kW",l=>l[1].observed_at_utc="2020-01-01T00:00:00Z",l=>l.pop()]){
+  const copy=structuredClone(report);edit(copy.points[0].inverter_losses);
+  const again=await M.loadPairedHistory(async()=>copy,lo,hi);
+  assert.equal(again.archivePairs[0].state,"available");
+  assert.equal(M.archivePairLosses(again.archivePairs[0]),null);
+ }
+ console.log("RAKURS_ARCHIVE_PAIR_LOSSES=PASS");
 })().catch(e=>{console.error(e);process.exitCode=1});
 
 // A newer independent MPPT row must not leak into the paired diagram.

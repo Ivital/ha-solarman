@@ -525,6 +525,22 @@
   }
   // p3_0195 (inverter power losses, W) from the same first frames as the
   // balance. Both devices must report it; no latest-per-field substitution.
+  // Same rule for an archived batch: both reports, from this batch's own
+  // frames and inside its request span, or no losses at all.
+  function archiveLosses(rows,frameIds,lo,hi){
+    if(!Array.isArray(rows)||rows.length!==2||!Array.isArray(frameIds))return null;
+    const parts=[];
+    for(const row of rows){
+      const v=NUM(row?.value),stamp=historyMicros(row?.observed_at_utc);
+      if(v===null||v<0||v>20000||row.unit!=="W"||!frameIds.includes(row.frame_id)||
+        !/^[0-9a-f]{64}$/.test(row.mapping_revision||"")||!Number.isSafeInteger(stamp)||stamp<lo||stamp>hi)return null;
+      parts.push(v/1000);
+    }
+    return Object.freeze({kw:parts[0]+parts[1],parts:Object.freeze(parts),source:"p3_0195"});
+  }
+  function archivePairLosses(pair){
+    return verifiedArchivePairs.has(pair)?pair.losses||null:null;
+  }
   function pairedLosses(snap){
     const p=snap?.paired_snapshot,b=p?.state==="available"?p:null;
     if(!b||!Array.isArray(b.devices)||b.devices.length!==2||!Array.isArray(b.frame_ids))return null;
@@ -1166,8 +1182,9 @@
       const wide=p.capture_layout==="wide_v100";
       const generator=masterGenerator(p.generator_power_master,p.frame_ids[wide?0:4],t,last,wide);
       put("generator",generator?.number??null,"кВт",generator?[generator.observed_at_utc]:[]);
+      const losses=archiveLosses(p.inverter_losses,p.frame_ids,t,last);
       const pair=Object.freeze({state:"available",batchId:p.batch_id,at:microsStamp(t),lastAt:microsStamp(last),
-        generator,devices:Object.freeze(pairDevices),totals:Object.freeze(Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(p.totals[k])])))});
+        generator,losses,devices:Object.freeze(pairDevices),totals:Object.freeze(Object.fromEntries(POWER_KEYS.map(k=>[k,NUM(p.totals[k])])))});
       verifiedArchivePairs.add(pair);archivePairs.push(pair);
       complete++;
     }
@@ -1344,9 +1361,10 @@
             values.battery_current=make(current,"А",evidence);
         }
       }
-      return Object.freeze({state,at:pair.at,lastAt:pair.lastAt,batchId:pair.batchId,values:Object.freeze(values),balance});
+      const losses=balance.state!=="available"?null:archive?archivePairLosses(pair):pairedLosses(snap);
+      return Object.freeze({state,at:pair.at,lastAt:pair.lastAt,batchId:pair.batchId,values:Object.freeze(values),balance,losses});
     }
-    return Object.freeze({state,at:null,lastAt:null,batchId:null,values:Object.freeze(values),balance:{state:"missing",physical_verified:false}});
+    return Object.freeze({state,at:null,lastAt:null,batchId:null,values:Object.freeze(values),balance:{state:"missing",physical_verified:false},losses:null});
   }
   function telemetryState(snap){
     const system=systemProjection(snap);
@@ -1604,6 +1622,6 @@
     return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,pairedLosses,batteryEstimateDefaults,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,pairedLosses,archivePairLosses,batteryEstimateDefaults,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

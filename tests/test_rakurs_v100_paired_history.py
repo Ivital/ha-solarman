@@ -75,6 +75,22 @@ class PairedHistoryTest(unittest.TestCase):
             self.assertEqual(p["state"],"available")
             self.assertIsNone(p["generator_power_master"])
 
+    def test_inverter_losses_optional_per_device(self):
+        for wide in (False,True):
+            d,b,f,r,e,now=fixture(wide)
+            lo=now-timedelta(minutes=1)
+            for frame,val in ((f[0],166),(f[1],151)):
+                e.append(dict(frame_id=frame["frame_id"],poll_id=frame["poll_id"],
+                              device_id=frame["device_id"],observed_at_utc=frame["captured_at_utc"],
+                              mapping_revision="b"*64,field_key="p3_0195",unit="W",
+                              value_decimal=val,quality="good",ingest_source=ph.ps.DECODER,signal_key=None))
+            p=ph.project(d,b,f,r,e,lo,now)
+            self.assertEqual([x["value"] for x in p["inverter_losses"]],[166,151])
+            missing=[x for x in e if not (x["field_key"]=="p3_0195" and x["device_id"]==2)]
+            p=ph.project(d,b,f,r,missing,lo,now)
+            self.assertEqual(p["state"],"available")
+            self.assertIsNone(p["inverter_losses"][1])
+
     def test_boundary_and_missing_evidence_are_explicit_gaps(self):
         d,b,f,r,e,now=fixture(True)
         self.assertEqual(ph.project(d,b,f,r,e,f[1]["captured_at_utc"],now)["state"],"boundary_incomplete")
