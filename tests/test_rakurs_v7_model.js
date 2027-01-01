@@ -396,13 +396,15 @@ assert.equal(M.uiTime("2026-07-14T12:00:00Z"),"14.07.2026 · 15:00:00");
 assert.equal(M.uiBalanceReview({state:"available",residual:.049,incoming:1}).severity,"normal");
 assert.equal(M.uiBalanceReview({state:"available",residual:.05,incoming:.5}).severity,"danger");
 assert.equal(M.uiBalanceReview({state:"available",residual:-.03,incoming:0}).pct,null);
-// Inverter conversion losses reported in the same batch: the status is judged
-// on what is left after them; the raw residual and percentage stay visible.
+// Inverter losses (p3_0195) are decoded from the same power registers, so the
+// status is judged on the raw residual; losses and the remainder are display only.
 {
-  const lossy=M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:.213});
-  assert.equal(lossy.severity,"normal");
+  const lossy=M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:.214});
+  assert.equal(lossy.severity,"danger");
+  assert.equal(lossy.afterLossKw,0);
+  assert.equal(M.uiBalanceReview({state:"available",residual:.03,incoming:2.2},null,{kw:.03}).severity,"normal");
+  assert.equal(M.uiBalanceReview({state:"available",residual:.08,incoming:2.2},null,{kw:.08}).severity,"warning");
   assert.ok(Math.abs(lossy.pct-100*.214/2.2)<1e-9);
-  assert.ok(Math.abs(lossy.afterLossKw-.001)<1e-9);
   assert.equal(M.uiBalanceReview({state:"available",residual:.214,incoming:2.2}).severity,"danger");
   assert.equal(M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:-1}).lossKw,null);
   assert.equal(M.uiBalanceReview({state:"available",residual:.6,incoming:2.2},null,{kw:.2}).severity,"danger");

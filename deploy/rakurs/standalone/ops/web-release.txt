@@ -1,12 +1,8 @@
-base=8d372ea48f0ec7cbc919d8352ec3858653752a3b
-app.py
-paired_history.py
+base=ce46ab93162facff575ee9fc73779f996627e165
 static/app-parallel-twin-20261125.js
 static/app-stable-20261124.js
 static/app.js
-static/rakurs-equipment-routes.js
 static/rakurs-parallel-routes.js
 static/rakurs-v7-model.js
 static/rakurs-v7.js
-telemetry_quality.py
 templates/index.html

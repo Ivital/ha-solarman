@@ -115,10 +115,9 @@
     if(warn===null||danger===null||floor===null||warn<0||danger<=warn||danger>100||floor<0||floor>240)return {...DEFAULT_UI_BALANCE};
     return {warnPct:warn,dangerPct:danger,floorKw:floor};
   }
-  // The inverters' own conversion-loss report (p3_0195) explains most of the
-  // positive residual. When it belongs to the same paired batch, the review
-  // thresholds apply to what is left after the losses; the raw residual and
-  // percentage stay available for display.
+  // The status is judged on the raw residual. p3_0195 is decoded from the
+  // same power registers (battery + PV - inverter output), so what is left
+  // after it is not an independent check: losses are shown as an explanation only.
   function uiBalanceReview(balance,settings,losses=null){
     const p=uiBalanceSettings(settings);
     if(balance?.state!=="available")return {severity:"missing",pct:null,settings:p,lossKw:null,afterLossKw:null,afterLossPct:null};
@@ -127,7 +126,7 @@
     const pct=incoming>0?100*r/incoming:null;
     const loss=NUM(losses?.kw),lossKw=loss!==null&&loss>=0&&loss<=incoming+p.floorKw?loss:null;
     const left=lossKw===null?r:r-lossKw,leftPct=incoming>0?100*left/incoming:null;
-    const severity=(left===0||Math.abs(left)<p.floorKw)?"normal":leftPct===null?"warning":Math.abs(leftPct)<=p.warnPct?"normal":Math.abs(leftPct)<=p.dangerPct?"warning":"danger";
+    const severity=(r===0||Math.abs(r)<p.floorKw)?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
     return {severity,pct,settings:p,lossKw,afterLossKw:lossKw===null?null:left,afterLossPct:lossKw===null?null:leftPct};
   }
   // Compare on one common scale. Never turn unavailable readings into zero,

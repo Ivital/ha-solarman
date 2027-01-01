@@ -1690,7 +1690,7 @@
         residual.appendChild(lossRow);
         residual.appendChild(put(h("div","rv7-frame-part rv7-frame-after-loss"),h("small","","Після втрат"),left));
       }
-      residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+(indication.lossKw!==null?". Пороги застосовано до залишку після звітних втрат інверторів.":". Нев’язка не є виміряними втратами.");
+      residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+(indication.lossKw!==null?". Пороги застосовано до повної нев’язки. Звіт втрат p3_0195 рахується з тих самих регістрів (АКБ + PV − вихід інвертора), тому він пояснює нев’язку, але не перевіряє її.":". Нев’язка не є виміряними втратами.");
       const comparison=M.uiBalanceComparison(balance.incoming,balance.outgoing);
       if(comparison){
         const visualization=h("div","rv7-balance-comparison");
@@ -1704,7 +1704,7 @@
         residual.appendChild(visualization);
       }
       const explanation=balance.residual>0?"Надходження більше за використання.":balance.residual<0?"Використання більше за надходження.":"Надходження та використання збігаються.";
-      residual.appendChild(h("p","rv7-frame-explanation",explanation+(indication.lossKw!==null?" Відсоток від надходження. Більшу частину нев’язки пояснюють втрати перетворення, які звітують самі інвертори; статус оцінено за залишком.":" Відсоток від надходження; нев’язка не є виміряними втратами.")));
+      residual.appendChild(h("p","rv7-frame-explanation",explanation+(indication.lossKw!==null?" Відсоток від надходження. Більшу частину нев’язки пояснюють втрати перетворення, які звітують самі інвертори. Статус оцінено за повною нев’язкою: звіт втрат рахується з тих самих потужностей, тож залишок після нього не є незалежною перевіркою.":" Відсоток від надходження; нев’язка не є виміряними втратами.")));
       readings.appendChild(residual);
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; офіс "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт."+(balance.generator_source==="master_only"?" Генератор: "+M.pretty(balance.totals.generator_power,3)+" кВт · напрямок та фізичний підсумок не підтверджені.":"");
