@@ -12,5 +12,6 @@ static/rakurs-overview.bundle.css
 static/rakurs-register-routes.js
 static/rakurs-system-routes.js
 static/rakurs-v7-model.js
+static/rakurs-v7.css
 static/rakurs-v7.js
 templates/index.html
