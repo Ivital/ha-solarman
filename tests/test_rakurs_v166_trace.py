@@ -15,7 +15,7 @@ class TraceTests(unittest.TestCase):
     def test_visible_cells(self):
         f=dict(unit="W",selected_words=[590],binding_fc=3,value_decimal="0.000",coverage_state="archived",
                observed_at_utc="2026-12-13T15:00:09.657709Z")
-        cells=["G","N","0x024E (590) · FC3 · 590","0","W","Фізичні дані · архів","13.12.2026, 17:00:09.657709"]
+        cells=["G","N","0x024E (590) · FC3 · 590","0","W","Фізичні дані · архів","13.12.2026, 17:00:09"]
         self.assertIsNone(t.display_check(f,cells))
         for i in (2,3,4,5,6):
             bad=cells.copy()

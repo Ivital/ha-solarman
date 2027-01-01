@@ -103,6 +103,12 @@
   const preciseKyivFormat=new Intl.DateTimeFormat("uk-UA",{timeZone:"Europe/Kyiv",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
   function displayTime(value){
     const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
+    // Shown to the second; the exact microsecond stays in the data and titles.
+    return preciseKyivFormat.format(new Date(stamp));
+  }
+  // Archive cursors keep the exact stored microsecond: it identifies the record.
+  function displayTimeExact(value){
+    const stamp=date(value);if(!stamp)return value?"Некоректна дата":"Немає часу вимірювання";
     const fraction=stamp.slice(20,26);
     return preciseKyivFormat.format(new Date(stamp))+(fraction!=="000000"?"."+fraction:"");
   }
@@ -115,19 +121,24 @@
     if(warn===null||danger===null||floor===null||warn<0||danger<=warn||danger>100||floor<0||floor>240)return {...DEFAULT_UI_BALANCE};
     return {warnPct:warn,dangerPct:danger,floorKw:floor};
   }
-  // The status is judged on the raw residual. p3_0195 is decoded from the
-  // same power registers (battery + PV - inverter output), so what is left
-  // after it is not an independent check: losses are shown as an explanation only.
-  function uiBalanceReview(balance,settings,losses=null){
+  // The two inverters draw their own supply around the clock, so the residual
+  // never settles at zero. When a history baseline is known (median residual
+  // of full night hours without PV), the status is judged on the deviation
+  // from it; otherwise on the full residual. p3_0195 is decoded from the same
+  // power registers (battery + PV - inverter output), so it only explains the
+  // residual and never takes part in the status.
+  function uiBalanceReview(balance,settings,losses=null,baseline=null){
     const p=uiBalanceSettings(settings);
-    if(balance?.state!=="available")return {severity:"missing",pct:null,settings:p,lossKw:null,afterLossKw:null,afterLossPct:null};
+    const empty={severity:"missing",pct:null,settings:p,lossKw:null,baselineKw:null,deviationKw:null,deviationPct:null};
+    if(balance?.state!=="available")return empty;
     const r=NUM(balance.residual),incoming=NUM(balance.incoming);
-    if(r===null||incoming===null||incoming<0)return {severity:"missing",pct:null,settings:p,lossKw:null,afterLossKw:null,afterLossPct:null};
+    if(r===null||incoming===null||incoming<0)return empty;
     const pct=incoming>0?100*r/incoming:null;
     const loss=NUM(losses?.kw),lossKw=loss!==null&&loss>=0&&loss<=incoming+p.floorKw?loss:null;
-    const left=lossKw===null?r:r-lossKw,leftPct=incoming>0?100*left/incoming:null;
-    const severity=(r===0||Math.abs(r)<p.floorKw)?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
-    return {severity,pct,settings:p,lossKw,afterLossKw:lossKw===null?null:left,afterLossPct:lossKw===null?null:leftPct};
+    const base=NUM(baseline?.kw??baseline),baselineKw=base!==null&&base>=0&&base<=240?base:null;
+    const judged=baselineKw===null?r:r-baselineKw,judgedPct=incoming>0?100*judged/incoming:null;
+    const severity=(judged===0||Math.abs(judged)<p.floorKw)?"normal":judgedPct===null?"warning":Math.abs(judgedPct)<=p.warnPct?"normal":Math.abs(judgedPct)<=p.dangerPct?"warning":"danger";
+    return {severity,pct,settings:p,lossKw,baselineKw,deviationKw:baselineKw===null?null:judged,deviationPct:baselineKw===null?null:judgedPct};
   }
   // Compare on one common scale. Never turn unavailable readings into zero,
   // or imply that the residual is a measured load or loss.
@@ -190,7 +201,10 @@
     // Existing Grid diagnostics use <=30 V and 180–260 V. These are
     // diagnostic voltage windows, not a declaration of grid compliance.
     if(!aligned)return {state:"unknown",readings,at:null};
-    const low=readings.filter(r=>r.number<=30).length;
+    // A stopped generator still shows an induced 30–35 V on its open input,
+    // so below 100 V the generator port counts as having no voltage.
+    const lowLimit=prefix==="generator"?100:30;
+    const low=readings.filter(r=>r.number<=lowLimit).length;
     return {state:low===3?"all_low":low>0?"partial_low":readings.every(r=>r.number>=180&&r.number<=260)?"present":"outside_window",readings,at:readings[0].observed_at_utc};
   }
   function uiMpptComparison(snap,slot,trackers){
@@ -909,6 +923,16 @@
   ]);
   // V2 period export and comparison reuse exactly the response rendered on
   // screen; never fetch a second report or substitute V1 counters.
+  // CT MASTER must see the whole site grid. When its import is far below the
+  // sum of both inverter grid branches for the same period, it sees only part
+  // of the supply (likely one branch), and a balance on it is not valid.
+  function siteRollupCtCheck(report,ratio=.8){
+    const ct=NUM(report?.scenarios?.master_external_ct?.totals?.grid?.positive_kwh);
+    const sum=NUM(report?.scenarios?.native_branch_sum?.totals?.grid?.positive_kwh);
+    if(ct===null||sum===null||sum<1)return {state:"unknown",ctKwh:ct,branchKwh:sum,ratio:null};
+    const r=ct/sum;
+    return {state:r<ratio?"suspect":"consistent",ctKwh:ct,branchKwh:sum,ratio:r};
+  }
   function siteRollupView(report,scope){
     const r=report,s=r?.scenarios?.[scope],validScopes=["native_branch_sum","master_external_ct"];
     if(!validScopes.includes(scope)||r?.schema!=="rakurs-site-daily-rollup-v2"||r.cache!=="persisted_v2"||
@@ -1621,6 +1645,6 @@
     return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,pairedLosses,archivePairLosses,batteryEstimateDefaults,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupCtCheck,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,pairedLosses,archivePairLosses,batteryEstimateDefaults,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,displayTimeExact,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

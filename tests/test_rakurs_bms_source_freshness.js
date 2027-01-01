@@ -46,11 +46,13 @@ assert.equal(batteryCatalogState(reading(0,"А",120001),true,now),"stale");
 for(const row of [reading(null,"А"),reading(0,"А",-1),{...reading(0,"А"),quality:"generated"}])
   assert.equal(batteryCatalogState(row,true,now),"excluded");
 const master=(v,u,age=0)=>({...reading(v,u,age),source_slot:1,source_scope:"shared_bms"});
-const comparisons={battery_soc:reading(80,"%"),bms_soc:master(81,"%"),battery_voltage:reading(52,"В",1),bms_voltage:master(52.8,"В"),
+const comparisons={battery_soc:reading(80,"%"),bms_soc:master(81,"%"),battery_voltage:reading(52,"В",6000),bms_voltage:master(52.8,"В"),
   battery_temperature:reading(20,"°C"),bms_temperature:master(20,"°C",120001)};
 let c=bmsComparison(comparisons,now);
 assert.equal(c[0].state,"aligned");assert.equal(c[0].delta,1);
 assert.equal(c[1].state,"different_time");assert.equal(c[1].delta,null);
+// Inverter and BMS frames of one poll are 1–2 s apart; up to 5 s counts as one moment.
+assert.equal(bmsComparison({...comparisons,battery_voltage:reading(52,"В",1400)},now)[1].state,"aligned");
 assert.equal(c[2].state,"missing");assert.equal(c[2].delta,null);
 c=bmsComparison({...comparisons,bms_soc:master(80,"%")},now);assert.equal(c[0].delta,0);
 console.log("BMS_CATALOG_AND_ALIGNED_COMPARISON=PASS");

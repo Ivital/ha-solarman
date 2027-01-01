@@ -200,7 +200,7 @@ def bms_report_history():
 
 def battery_analytics():
     from .app import (
-        BATTERY_COUNTERS, LOGGER, battery_analytics_report, battery_counter_comparison,
+        BATTERY_COUNTERS, COUNTER_BOUNDARY_TOLERANCE, LOGGER, battery_analytics_report, battery_counter_comparison,
         battery_period_rollup_view, battery_sample_rows, energy_profile_request,
         hourly_battery_sample_rows, hourly_counter_rows, open_db, parallel_registered_devices,
         profile_bounds, profile_counter_rows, serialize,
@@ -224,16 +224,18 @@ def battery_analytics():
     samples={}
     branch=request.args.get("method")=="branch-calendar-v1"
     counter_read=hourly_counter_rows if period=="day" else profile_counter_rows
+    # Hourly boundary reads come shortly after the hour, never exactly on it.
+    tolerance=COUNTER_BOUNDARY_TOLERANCE if period=="day" else None
     try:
         if primary:
             sample_read=hourly_battery_sample_rows if period=="day" else battery_sample_rows
-            if not branch:counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets)}
+            if not branch:counters={(int(r["bucket"]),r["signal_key"]):r for r in counter_read(primary["id"],BATTERY_COUNTERS,buckets,tolerance=tolerance)}
             samples={(int(r["bucket"]),r["signal_key"]):r for r in sample_read(primary["id"],buckets)}
     except (TimeoutError,pymysql.MySQLError):
         if branch and period!="day" and request.args.get("net")=="1":
             return jsonify(serialize(battery_period_rollup_view(devices,day,period,capacity,"statistics_unavailable")))
         raise
-    report=battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None)
+    report=battery_analytics_report(buckets,counters,samples,capacity,primary["device_key"] if primary else None,tolerance)
     if branch:
         from . import counter_estimates as ce
         from .counter_calendar import hourly_windows,battery_branch_calendar
@@ -258,8 +260,8 @@ def battery_analytics():
         other=None
         if secondary:
             other_counters={(int(r["bucket"]),r["signal_key"]):r
-                            for r in counter_read(secondary["id"],BATTERY_COUNTERS,buckets)}
-            other=battery_analytics_report(buckets,other_counters,{},None,secondary["device_key"])
+                            for r in counter_read(secondary["id"],BATTERY_COUNTERS,buckets,tolerance=tolerance)}
+            other=battery_analytics_report(buckets,other_counters,{},None,secondary["device_key"],tolerance)
             other["source_slot"]=2
         report["counter_comparison"]=battery_counter_comparison(report,other)
     if request.args.get("net")=="battery-v1":

@@ -32,18 +32,22 @@ def digest(salt,num,text):
 
 
 def display_check(field,cells):
-    """Compare visible text independently of JS helpers. DATETIME(6) in Kyiv."""
+    """Compare visible text independently of JS helpers. Kyiv time shown to the second."""
     import re
     if len(cells)!=7:
         return "columns"
     group,name,address,value,unit,status,stamp=cells
-    if not name or not group or unit!=(field.get("unit") or "—"):
+    if not name or not group or unit!=(field.get("unit_uk") or field.get("unit") or "—"):
         return "label_or_unit"
     if field.get("selected_words"):
         expected="FC"+str(field["binding_fc"])+" · "+", ".join(map(str,field["selected_words"]))
         if expected not in address:
             return "address"
-    if field.get("value_text") is not None:
+    if field.get("value_label_uk"):
+        label=field["value_label_uk"]
+        if value!=(label+" ("+str(field["value_text"])+")" if field.get("value_text") is not None else label):
+            return "label"
+    elif field.get("value_text") is not None:
         text=field["value_text"]
         if value!=TEXT.get(text,str(text)):
             return "text"
@@ -64,7 +68,7 @@ def display_check(field,cells):
         return "quality"
     if field.get("observed_at_utc"):
         t=datetime.fromisoformat(field["observed_at_utc"]).astimezone(KYIV)
-        if re.findall(r"\d+",stamp)!=t.strftime("%d %m %Y %H %M %S"+(" %f" if t.microsecond else "")).split():
+        if re.findall(r"\d+",stamp)!=t.strftime("%d %m %Y %H %M %S").split():
             return "time"
     elif stamp!="—":
         return "time"

@@ -56,7 +56,7 @@ class SiteMeasurementTests(unittest.TestCase):
             self.assertIsNone(pv.arguments({})["kwp1"])
             self.assertEqual(pv.arguments({"basis":"geometry_plane","kwp1":"20"})["kwp1"],"20")
         params=sr.optimization_parameters(a)
-        self.assertEqual(params["arrays"][1]["tilt"],95)
+        self.assertEqual(params["arrays"][1]["tilt"],85)
         self.assertIn(95,params["candidate_tilts"])
         self.assertFalse(params["mechanical_range_verified"])
         self.assertNotIn("candidate_tilts",sr.optimization_parameters({}))

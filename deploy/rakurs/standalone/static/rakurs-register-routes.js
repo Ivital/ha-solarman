@@ -286,7 +286,7 @@ function derivedBalancePanel(host,response){
   box.appendChild(element("summary","","Розрахункові втрати (p3_0143) та цикли АКБ (p3_0130–p3_0131)"));
   const rows=[];
   if(L.p3_0195?.state==="available"){
-    rows.push(["p3_0195","Втрати потужності (p3_0195)",pretty(Number(L.p3_0195.value),1)+" Вт","Декодер · Bat(590) + PV1..4 − вихід AC",
+    rows.push(["p3_0195","Розрахункові втрати (p3_0195)",pretty(Number(L.p3_0195.value),1)+" Вт","Розрахунок · АКБ(590) + PV1..4 − вихід інвертора, не окремий вимір",
       (L.p3_0195.observed_at_utc?time(L.p3_0195.observed_at_utc):"")+(L.p3_0195.frame_id?" · кадр "+L.p3_0195.frame_id:"")]);
   }
   if(L.p3_0142?.state==="available"){
@@ -422,11 +422,11 @@ async function renderModbus(cycle) {
         const f = item.field;
         const row = element("tr", "");
         row.dataset.fieldKey=f.field_key;
-        const value = f.value_text !== null && f.value_text !== undefined ?
+        const value = f.value_label_uk ? f.value_label_uk+(f.value_text!=null?" ("+f.value_text+")":"") : f.value_text !== null && f.value_text !== undefined ?
           ({"Switch enabled":"Дозволено","Switch disabled":"Заборонено","Power on":"Увімкнено","Power off":"Вимкнено"})[f.value_text]||String(f.value_text) : f.value_decimal == null || f.value_decimal === "" ?
           "—" : pretty(Number(f.value_decimal), 3);
         [item.localizedGroup+" · "+fieldKind(f), item.localized!==f.field_name&&f.field_name&&f.field_name!=="(unnamed switch)" ? item.localized+" · "+f.field_name : item.localized,
-         [item.addresses ? item.addresses+" ("+item.decimalAddresses+")" : "Без адреси",item.binding,item.overlap].filter(Boolean).join(" · "), value, f.unit || "—", fieldQuality(f),
+         [item.addresses ? item.addresses+" ("+item.decimalAddresses+")" : "Без адреси",item.binding,item.overlap].filter(Boolean).join(" · "), value, f.unit_uk || f.unit || "—", fieldQuality(f),
          f.observed_at_utc ? time(f.observed_at_utc) : "—"].forEach(x =>
           row.appendChild(element("td", "", x)));
         tbody.appendChild(row);

@@ -272,7 +272,7 @@ class WeatherAnalysisTests(unittest.TestCase):
 
             [(a["slot"], a["tilt"], a["azimuth"]) for a in defaults["arrays"]],
 
-            [(1, 51.0, 198.0), (2, 95.0, 108.0)],
+            [(1, 51.0, 198.0), (2, 85.0, 108.0)],
 
         )
 

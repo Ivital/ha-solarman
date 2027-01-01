@@ -554,7 +554,7 @@ class ParallelApiTests(unittest.TestCase):
                            {"id":22,"device_key":"inverter_2","model":MODEL,"slot_no":2}]
         buckets=module.profile_bounds(datetime(2026,11,25),"day")
         lo,hi,*_=buckets[0]
-        def fixture(requests,period):
+        def fixture(requests,period,tolerance=None):
             self.assertEqual(len(period),24)
             self.assertEqual(requests,[(21,list(module.ENERGY_COUNTERS)),(22,["pv_energy_total"])])
             return [dict(device_id=device,bucket=0,signal_key=k,unit="kWh",n=2,valid_n=2,first_at=lo,last_at=hi,

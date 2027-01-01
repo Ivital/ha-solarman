@@ -141,7 +141,13 @@ function time(value) {
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? "Некоректна дата" :
     d.toLocaleString("uk-UA", { timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit",
-      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }) + (String(value).match(/\.(?!000000Z)(\d{6})Z$/)?.[0].slice(0,-1) || "");
+      day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+// Archive cursors name one stored record, so they keep its microsecond.
+function exactTime(value){
+  if(window.RakursV7Model?.displayTimeExact)return window.RakursV7Model.displayTimeExact(value);
+  const base=time(value),fraction=(String(value||"").match(/T\d\d:\d\d:\d\d\.(\d{1,6})/)?.[1]||"").padEnd(6,"0");
+  return /\d\d:\d\d:\d\d$/.test(base)&&fraction!=="000000"?base+"."+fraction:base;
 }
 function number(value) {
   if(window.RakursV7Model?.formatNumber)return window.RakursV7Model.formatNumber(value,4);
@@ -655,6 +661,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         frameLoader:at=>api("/parallel/frame?mode=prior"+"&group=overview"+"&at="+encodeURIComponent(at)),
         pairedHistoryLoader:loadPairedHistoryReport,
         batteryProfileLoader:()=>api("/battery/profile"),
+        residualBaselineLoader:()=>api("/energy/balance?method=night-baseline-v1"),
         commonHistoryLoader:(start,end,grid)=>api("/history/range?net=1&method=aligned-v1&grid="+(grid==="utc1"?"utc1":"utc5")+"&key=load_power&format=common-compact-v1&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
@@ -822,7 +829,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
   let exportSite=null,showCards=()=>{},genSupported=!!siteScope;
   if(!compact){
     const source=element("select","trend-history-source");source.setAttribute("aria-label","Джерело історії потужності");
-    for(const [value,label] of [["legacy","Архів V1 · до 31 доби"],["native_branch_sum","V2 · сума гілок мережі · до 25 год"],["master_external_ct","V2 · CT MASTER · до 25 год"]]){const o=element("option","",label);o.value=value;source.appendChild(o);}
+    for(const [value,label] of [["legacy","Архів V1 · до 31 доби"],["native_branch_sum","V2 · сума гілок мережі · до 25 год"],["master_external_ct","V2 · CT MASTER (не підтверджено) · до 25 год"]]){const o=element("option","",label);o.value=value;source.appendChild(o);}
     source.value=siteScope||"legacy";source.addEventListener("change",()=>{state.trendHistoryScope=source.value;if(source.value!=="legacy"&&analysisRange&&analysisRange.end-analysisRange.start>25*3600000){const end=analysisRange.end;setRange(end-24*3600000,end);}render();});heading.appendChild(source);
     if(siteScope){exportSite=element("button","rv7-range","CSV потужностей V2");exportSite.type="button";exportSite.title="Точний набір відображеного графіка, без повторного зчитування MySQL";exportSite.disabled=true;heading.appendChild(exportSite);}
     const picker=element("select","trend-series-filter");
@@ -928,7 +935,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
       const common=result.value.resolution==="common_bucket_mean",paired=result.value.resolution==="physical_batch_v1";
       const lastNumeric=numeric.at(-1),currentValue=lastNumeric.value_decimal;
       const latest=element("strong","trend-latest",pretty(Number(currentValue))+" "+series[i][2]);latest.title="Останнє доступне значення за вибраний період, не поточна телеметрія";body.appendChild(latest);
-      if(!compact)body.appendChild(element("small","subtle","Останнє доступне: "+time(lastNumeric.observed_at_utc)+(lastNumeric!==points.at(-1)?" · далі є пропуски":"")));
+      if(!compact)body.appendChild(element("small","subtle","Останнє доступне: "+time(lastNumeric.observed_at_utc)+(Date.parse(points.at(-1)?.observed_at_utc)-Date.parse(lastNumeric.observed_at_utc)>600000?" · далі є пропуски":"")));
       const values=numeric.map(p=>Number(p.value_decimal));
       body.appendChild(element("p","subtle","Мін./макс. · "+pretty(Math.min(...values))+" / "+pretty(Math.max(...values))+" "+series[i][2]));
       const key=series[i][0];
@@ -936,7 +943,7 @@ async function renderTrendDeck(cycle, initialHours = 24, compact = false,sharedK
         const group=grid.querySelectorAll(".product-timeseries");
         for(const graph of group)graph.showStamp?.(stamp,key,exact);
         const exactStamp=window.RakursV7Model.historyStamp(exact||new Date(stamp).toISOString());
-        const cursorText=time(exactStamp||new Date(stamp).toISOString());
+        const cursorText=exactTime(exactStamp||new Date(stamp).toISOString());
         tooltip.replaceChildren(element("strong","",cursorText));
         for(const [j,peer] of bodies.entries()){
           const readout=peer.querySelector(".period-reading");
@@ -1201,7 +1208,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       overviewBalance.replaceChildren(element("h3","","Енергобаланс · за потужністю"),element("p","overview-profile-description","Основний підсумок за спільним покриттям потужності, включно з генератором."));
       const pct=elapsed>0?pretty(100*covered/elapsed,2)+"%":"—";
       const coverageState=elapsed===0?"future":covered===0?"missing":covered/elapsed>=.95?"full":"partial";
-      const coverageText=element("p","subtle","Розрахункове покриття "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год · до "+M.uiTime(r.last));coverageText.title="Точний час: "+time(r.last);coverageText.dataset.coverageState=coverageState;
+      const coverageText=element("p","subtle","Розрахункове покриття "+pretty(covered/3600,2)+" із "+pretty(elapsed/3600,2)+" год · до "+M.uiTime(r.last));coverageText.title="Точний час: "+exactTime(r.last);coverageText.dataset.coverageState=coverageState;
       const coverBox=element("div","overview-v2-coverage");coverBox.dataset.coverageState=coverageState;
       const coverTitle=element("div","overview-v2-coverage-title");add(coverTitle,element("span","",mode==="day"?"Дані за добу":mode==="month"?"Дані за місяць":"Дані за рік"),element("strong","",pct));coverTitle.dataset.coverageState=coverageState;
       add(coverBox,coverTitle,coverageText,element("small","overview-coverage-explanation","Частка минулого часу з придатними даними; без майбутніх годин."));
@@ -1222,7 +1229,7 @@ function renderEnergyProfile(host,cycle,anchor,lazy=false){
       }
       overviewBalance.appendChild(coverBox);
       const day=mode==="day"?s.days?.find(d=>d.date===value):null;
-      if(day?.data_end_utc){const boundary=element("p","subtle","Межа готового архіву: "+M.uiTime(day.data_end_utc));boundary.title="Точний час: "+time(day.data_end_utc);overviewBalance.appendChild(boundary);}
+      if(day?.data_end_utc){const boundary=element("p","subtle","Межа готового архіву: "+M.uiTime(day.data_end_utc));boundary.title="Точний час: "+exactTime(day.data_end_utc);overviewBalance.appendChild(boundary);}
       if(!s.totals||covered===0){overviewBalance.appendChild(element("p","subtle","Немає придатного спільного покриття. Енергія не дорівнює нулю."));window.dispatchEvent(new CustomEvent("rakurs:balance-method",{detail:{key:"power",pct:null}}));window.dispatchEvent(new CustomEvent("rakurs:balance-day",{detail:null}));return;}
       const groups=element("div","overview-balance-groups");
       for(const [title,keys,total] of [["Надходження",M.SITE_ENERGY_KEYS.slice(0,4),s.incoming_kwh],["Використання",M.SITE_ENERGY_KEYS.slice(4),s.outgoing_kwh]]){
@@ -1930,7 +1937,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-efbf6635e5777cbe":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-9754ec63596c3eba":key==="system"?"git-fa030d0c90c913c7":key==="archive"?"git-657d91bc528e2b4f":key==="equipment"?"git-8f11c3b693719a69":key==="parallel"?"git-69b06c55eb0136ac":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-aa84ce8dbf56b5c4":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-106b499edf25adf5":key==="system"?"git-c4c1468dc671ff53":key==="archive"?"git-a8c79122a4738976":key==="equipment"?"git-f2fed7dfd10a867d":key==="parallel"?"git-0ccc140518934faa":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};
@@ -2290,6 +2297,9 @@ window.addEventListener("hashchange", () => { window.scrollTo?.(0,0); if(metadat
 // Restoring browser visibility refreshes live Overview without resetting the
 // selected archive cursor, range, open controls or any other route's form.
 document.addEventListener?.("visibilitychange",()=>{if(metadataReady&&!document.hidden)refreshOverviewInPlace();});
+// Name the requested page while metadata loads, instead of the static
+// "Огляд" heading from the template.
+{const requested=String(window.location?.hash||"").match(/^#\/([\w-]+)/)?.[1],known=views.find(v=>v[0]===requested),heading=document.getElementById?.("view-title");if(known&&heading)heading.textContent=known[1];}
 boot();
 // An installable, network-only shell; never store authenticated telemetry.
 if(typeof navigator!=="undefined"&&navigator.serviceWorker&&window.isSecureContext){navigator.serviceWorker.register("/static/rakurs-sw.js",{scope:"/"}).catch(()=>{});}
