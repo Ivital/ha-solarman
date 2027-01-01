@@ -169,6 +169,16 @@ function message(title, detail, warning) {
   add(box, element("div", "banner-icon", warning ? "!" : "◎"), content);
   main.appendChild(box);
 }
+// A thin top bar while any read has been pending for over 0.7 s, so an empty
+// panel reads as "loading" rather than "no data". Fast live refreshes never show it.
+let slowReads=0;
+function trackSlowRead(pending){
+  if(typeof window.setTimeout!=="function"||!document.body?.setAttribute)return;
+  let shown=false;
+  const timer=window.setTimeout(()=>{shown=true;slowReads++;document.body.setAttribute("data-api-busy","true");},700);
+  const done=()=>{window.clearTimeout?.(timer);if(shown&&--slowReads<=0){slowReads=0;document.body.removeAttribute?.("data-api-busy");}};
+  pending.then(done,done);
+}
 const inFlightReads=new Map();
 const readControllers=new Map();
 function abortObsoleteReads(cycle){
@@ -231,6 +241,7 @@ async function api(path, options = {}) {
   if(key&&inFlightReads.has(key))return inFlightReads.get(key);
   const controller=typeof AbortController==="function"?new AbortController():null;
   const pending=performRequest(url,options,controller);
+  if(typeof trackSlowRead==="function")trackSlowRead(pending);
   if(key){
     inFlightReads.set(key,pending);
     if(controller)readControllers.set(key,{controller,cycle:state.cycle});
@@ -643,6 +654,7 @@ async function renderOverview(cycle, primedValues = null, preparedDevices = null
         rememberRange:(start,end)=>{overviewRange={start,end};productCharts()?.setRange(start,end);},
         frameLoader:at=>api("/parallel/frame?mode=prior"+"&group=overview"+"&at="+encodeURIComponent(at)),
         pairedHistoryLoader:loadPairedHistoryReport,
+        batteryProfileLoader:()=>api("/battery/profile"),
         commonHistoryLoader:(start,end,grid)=>api("/history/range?net=1&method=aligned-v1&grid="+(grid==="utc1"?"utc1":"utc5")+"&key=load_power&format=common-compact-v1&start="+
           encodeURIComponent(start)+"&end="+encodeURIComponent(end)),
         historyRangeLoader:(device,key,start,end)=>api("/history/range?device="+encodeURIComponent(device)+
@@ -1918,7 +1930,7 @@ function loadRouteModule(key){
     };
     if(window[spec.global]){ready();return;}
     const script=document.createElement("script");
-    const version=key==="registers"?"git-12f16ff9d99583fc":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-ef59fa12a8a39b61":key==="system"?"git-e36ad45b21f751a8":key==="archive"?"git-6d04d8b0d1b0c4e8":key==="equipment"?"git-39057a23b06c5627":key==="parallel"?"git-5a7e514e05741916":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
+    const version=key==="registers"?"git-efbf6635e5777cbe":key==="trends"?"git-20648186b56a91e6":key==="events"?"git-9754ec63596c3eba":key==="system"?"git-fa030d0c90c913c7":key==="archive"?"git-657d91bc528e2b4f":key==="equipment"?"git-920f955c00814a28":key==="parallel"?"git-5a7e514e05741916":"rakurs-energy-monitor-20261129-54"+(key==="equipment"?"-r25":key==="parallel"?"-r14":"");
     script.src="/static/"+spec.file+"?v="+version;
     script.onload=()=>{script.remove();ready();};
     script.onerror=()=>{script.remove();reject(Error("Route module load failed"));};

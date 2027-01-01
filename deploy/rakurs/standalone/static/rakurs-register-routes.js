@@ -310,12 +310,15 @@ function derivedBalancePanel(host,response){
       "Паспортна оцінка (90% DoD: "+pretty(Number(B.p3_0158.nominal_window_kwh_at_recommended_dod),2)+" кВт·год)"+(regs?" · "+regs:"")]);
   }
   if(B.p3_0130?.state==="available"){
-    rows.push(["p3_0130","Цикли АКБ за сьогодні (p3_0130)",pretty(Number(B.p3_0130.cycles),3)+" циклів",
+    // Deye derives p3_0130/0131 from its own branch charge. The bank is
+    // shared, so this is one inverter's share, not the bank's cycles; the
+    // battery page sums both branches.
+    rows.push(["p3_0130","Цикли АКБ за сьогодні · частка Deye №"+(response.slot_no??"")+" (p3_0130)",pretty(Number(B.p3_0130.cycles),3)+" циклів",
       "Розрахунок · заряд "+pretty(Number(B.p3_0130.charge_kwh),2)+" ÷ "+pretty(Number(B.p3_0130.base_kwh),2)+" кВт·год",
-      "Частка Deye №"+(response.slot_no??"")+" у спільному банку АКБ"+(B.p3_0130.observed_at_utc?" · "+time(B.p3_0130.observed_at_utc):"")]);
+      "Лише заряд цього Deye; цикли всього банку — сума обох Deye на сторінці «Акумулятор»"+(B.p3_0130.observed_at_utc?" · "+time(B.p3_0130.observed_at_utc):"")]);
   }
   if(B.p3_0131?.state==="available"){
-    rows.push(["p3_0131","Сумарні цикли АКБ (p3_0131)",pretty(Number(B.p3_0131.cycles),2)+" циклів",
+    rows.push(["p3_0131","Сумарні цикли АКБ · частка Deye №"+(response.slot_no??"")+" (p3_0131)",pretty(Number(B.p3_0131.cycles),2)+" циклів",
       "Розрахунок · заряд "+pretty(Number(B.p3_0131.charge_kwh),1)+" ÷ "+pretty(Number(B.p3_0131.base_kwh),2)+" кВт·год",
       "Частка Deye №"+(response.slot_no??"")+" (різні дати введення D1/D2)"+(B.p3_0131.observed_at_utc?" · "+time(B.p3_0131.observed_at_utc):"")]);
   }

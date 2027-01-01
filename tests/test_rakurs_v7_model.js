@@ -396,6 +396,26 @@ assert.equal(M.uiTime("2026-07-14T12:00:00Z"),"14.07.2026 · 15:00:00");
 assert.equal(M.uiBalanceReview({state:"available",residual:.049,incoming:1}).severity,"normal");
 assert.equal(M.uiBalanceReview({state:"available",residual:.05,incoming:.5}).severity,"danger");
 assert.equal(M.uiBalanceReview({state:"available",residual:-.03,incoming:0}).pct,null);
+// Inverter conversion losses reported in the same batch: the status is judged
+// on what is left after them; the raw residual and percentage stay visible.
+{
+  const lossy=M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:.213});
+  assert.equal(lossy.severity,"normal");
+  assert.ok(Math.abs(lossy.pct-100*.214/2.2)<1e-9);
+  assert.ok(Math.abs(lossy.afterLossKw-.001)<1e-9);
+  assert.equal(M.uiBalanceReview({state:"available",residual:.214,incoming:2.2}).severity,"danger");
+  assert.equal(M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:-1}).lossKw,null);
+  assert.equal(M.uiBalanceReview({state:"available",residual:.6,incoming:2.2},null,{kw:.2}).severity,"danger");
+}
+// Battery estimate: manual values win; otherwise the configured passport.
+{
+  const passport={state:"configured",profile:{nominal_kwh:30.72,recommended_dod_pct:90}};
+  assert.deepEqual(M.batteryEstimateDefaults({},passport),{capacity:30.72,reserve:10,source:"passport"});
+  assert.deepEqual(M.batteryEstimateDefaults({capacity:25,reserve:20},passport),{capacity:25,reserve:20,source:"manual"});
+  assert.deepEqual(M.batteryEstimateDefaults({reserve:30},passport),{capacity:30.72,reserve:30,source:"mixed"});
+  assert.deepEqual(M.batteryEstimateDefaults({},null),{capacity:null,reserve:null,source:null});
+  assert.deepEqual(M.batteryEstimateDefaults({},{state:"not_configured"}),{capacity:null,reserve:null,source:null});
+}
 assert.deepEqual(M.uiBalanceComparison(0,0),{incomingWidth:0,outgoingWidth:0,direction:"equal"});
 assert.deepEqual(M.uiBalanceComparison(4,3),{incomingWidth:100,outgoingWidth:75,direction:"incoming"});
 assert.deepEqual(M.uiBalanceComparison(2,4),{incomingWidth:50,outgoingWidth:100,direction:"outgoing"});

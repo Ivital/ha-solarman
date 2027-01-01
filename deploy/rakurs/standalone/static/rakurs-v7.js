@@ -10,6 +10,8 @@
  let kpiOrder=prefs.kpiOrder,hiddenKpis=new Set(prefs.hiddenKpis),chartDensity=prefs.chartDensity,playbackSpeed=prefs.playbackSpeed,mobileKpis=prefs.mobileKpis;
  const views=new Set(prefs.series);
  let balanceReviewSettings=M.uiBalanceSettings(null);
+ // Battery passport for the autonomy estimate: loaded once per page.
+ const batteryPassport={request:null,value:undefined};
  try{balanceReviewSettings=M.uiBalanceSettings(JSON.parse(root.localStorage.getItem("rakurs.overview.balance-review.v1")||"null"));}catch(_error){}
  function saveBalanceSettings(){try{root.localStorage.setItem("rakurs.overview.balance-review.v1",JSON.stringify(balanceReviewSettings));}catch(_error){}}
  function savePreferences(){try{root.localStorage.setItem("rakurs.overview.preferences",JSON.stringify({hours,motion:motionEnabled,scene:sceneMode,overlaySoc,chartFirst,seriesVersion:4,series:[...views],kpiOrder,hiddenKpis:[...hiddenKpis],chartDensity,playbackSpeed,mobileKpis}));}catch(_error){}}
@@ -1609,8 +1611,15 @@
    let paintedSnapshot=null,paintedScene=null,notifyMotion=null;
    function paintAutonomy(){
     let saved={};try{saved=JSON.parse(root.localStorage.getItem("rakurs.battery.estimate")||"{}")||{};}catch(_error){}
+    // Without a manual entry, use the configured battery passport so a new
+    // browser shows an estimate too. One request per page load.
+    if(!batteryPassport.request&&typeof config.batteryProfileLoader==="function"){
+     batteryPassport.request=Promise.resolve().then(()=>config.batteryProfileLoader()).then(value=>{batteryPassport.value=value;},()=>{batteryPassport.value=null;});
+    }
+    if(batteryPassport.request&&batteryPassport.value===undefined)batteryPassport.request.then(()=>{if(!scope.cancelled)paintAutonomy();});
+    const defaults=M.batteryEstimateDefaults(saved,batteryPassport.value);
     const values=displayed.sources.find(x=>x.slot===1)?.device?.values;
-    const estimate=M.batteryEstimate(values,saved.capacity,saved.reserve,displayed,Date.now());
+    const estimate=M.batteryEstimate(values,defaults.capacity,defaults.reserve,displayed,Date.now());
     const fresh=displayed.data_state==="live"&&estimate.batch!==null,usable=fresh&&estimate.energyKwh!==null;
     autonomy.dataset.estimateState=usable?"available":fresh?"unconfigured":"unavailable";
     const link=h("a","rv7-link","Налаштування оцінки АКБ");link.href="#/battery";
@@ -1620,7 +1629,10 @@
     autonomy.replaceChildren(heading,
       put(h("div","rv7-autonomy-metric"),h("small","","Доступна енергія DC до резерву"),h("strong","",energy)),
       put(h("div","rv7-autonomy-metric"),h("small","","За поточного розряду"),h("strong","",timeText)));
-    autonomy.appendChild(h("p","rv7-frame-explanation",usable?"За введеною ємністю та резервом, без втрат перетворення в AC.":fresh?"У налаштуваннях задайте ємність АКБ та резерв SOC.":"Потрібен свіжий парний пакет. Архівний кадр не є оцінкою автономності."));
+    const basis=defaults.source==="passport"?"За паспортом АКБ: "+M.uiMetric(defaults.capacity,"кВт·год")+", резерв "+M.uiNumber(defaults.reserve,0)+" % (рекомендована глибина розряду). Без втрат перетворення в AC; свої значення можна задати в налаштуваннях АКБ.":
+      defaults.source==="mixed"?"За введеними значеннями й паспортом АКБ ("+M.uiMetric(defaults.capacity,"кВт·год")+", резерв "+M.uiNumber(defaults.reserve,0)+" %), без втрат перетворення в AC.":
+      "За введеною ємністю та резервом, без втрат перетворення в AC.";
+    autonomy.appendChild(h("p","rv7-frame-explanation",usable?basis:fresh?"У налаштуваннях задайте ємність АКБ та резерв SOC.":"Потрібен свіжий парний пакет. Архівний кадр не є оцінкою автономності."));
    }
    function paintBalance(){
     if(scope.balanceTimer!=null){root.clearTimeout(scope.balanceTimer);scope.balanceTimer=null;}
@@ -1634,7 +1646,8 @@
     else delete frameQuality.dataset.batchId;
     frameQuality.dataset.estimated=String(balance.estimated===true);
     frameQuality.dataset.review=String(balance.review===true);
-    const indication=M.uiBalanceReview(balance,balanceReviewSettings);
+    const losses=balance.state==="available"&&displayed.paired_mode&&!balance.archive?M.pairedLosses(displayed):null;
+    const indication=M.uiBalanceReview(balance,balanceReviewSettings,losses);
     frameQuality.dataset.severity=indication.severity;
     scope.lastInstantPct=balance.state==="available"&&Number.isFinite(indication.pct)?indication.pct:null;
     root.dispatchEvent(new root.CustomEvent("rakurs:balance-method",{detail:{key:"instant",pct:scope.lastInstantPct}}));
@@ -1667,7 +1680,15 @@
       const residualNumber=metric(signed(balance.residual,3)+" кВт","rv7-residual-numbers");
       if(indication.pct!==null)residualNumber.appendChild(h("span","rv7-residual-percent"," · "+signed(indication.pct,2)+"%"));
       const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),residualNumber);
-      residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+". Нев’язка не є виміряними втратами.";
+      if(indication.lossKw!==null){
+        const lossRow=put(h("div","rv7-frame-part"),h("span","rv7-frame-part-name","Втрати інверторів (звіт Deye)"),h("span","",M.uiMetric(indication.lossKw,"кВт")));
+        lossRow.title="p3_0195 обох Deye з того самого парного пакета: "+losses.parts.map(v=>M.uiMetric(v,"кВт")).join(" + ");
+        const left=metric(signed(indication.afterLossKw,3)+" кВт","rv7-residual-numbers");
+        if(indication.afterLossPct!==null)left.appendChild(h("span","rv7-residual-percent"," · "+signed(indication.afterLossPct,2)+"%"));
+        residual.appendChild(lossRow);
+        residual.appendChild(put(h("div","rv7-frame-part rv7-frame-after-loss"),h("small","","Після втрат"),left));
+      }
+      residual.title="Діагностичні пороги: "+M.uiNumber(indication.settings.warnPct,1)+"% / "+M.uiNumber(indication.settings.dangerPct,1)+"%; абсолютний поріг "+M.uiMetric(indication.settings.floorKw,"кВт")+(indication.lossKw!==null?". Пороги застосовано до залишку після звітних втрат інверторів.":". Нев’язка не є виміряними втратами.");
       const comparison=M.uiBalanceComparison(balance.incoming,balance.outgoing);
       if(comparison){
         const visualization=h("div","rv7-balance-comparison");
@@ -1681,7 +1702,7 @@
         residual.appendChild(visualization);
       }
       const explanation=balance.residual>0?"Надходження більше за використання.":balance.residual<0?"Використання більше за надходження.":"Надходження та використання збігаються.";
-      residual.appendChild(h("p","rv7-frame-explanation",explanation+" Відсоток від надходження; нев’язка не є виміряними втратами."));
+      residual.appendChild(h("p","rv7-frame-explanation",explanation+(indication.lossKw!==null?" Відсоток від надходження. Більшу частину нев’язки пояснюють втрати перетворення, які звітують самі інвертори; статус оцінено за залишком.":" Відсоток від надходження; нев’язка не є виміряними втратами.")));
       readings.appendChild(residual);
       frameQuality.appendChild(readings);
       frameQuality.title=(balance.estimated?"Оцінка суми звітів двох Deye. PV "+M.pretty(balance.totals.pv_power,3)+" кВт; офіс "+M.pretty(balance.totals.load_power,3)+" кВт; АКБ "+M.pretty(balance.totals.battery_power,3)+" кВт; мережа "+M.pretty(balance.totals.grid_power,3)+" кВт. Нев’язка не є виміряними втратами. ":"Нев’язка збережених потужностей, не виміряні втрати. ")+"Поріг: "+M.pretty(balance.threshold,3)+" кВт."+(balance.generator_source==="master_only"?" Генератор: "+M.pretty(balance.totals.generator_power,3)+" кВт · напрямок та фізичний підсумок не підтверджені.":"");

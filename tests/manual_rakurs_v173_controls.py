@@ -414,8 +414,11 @@ def event_controls(page,record):
         panel=bar.locator("..")
         if not rows:
             panel.get_by_text("Подій обладнання поки немає",exact=True).wait_for()
+        words={"error":"аварія","critical":"аварія","alarm":"аварія","warning":"попередження",
+               "warn":"попередження","info":"інформація"}
         require(panel.locator(".event-severity").all_text_contents()==[
-            str(row.get("severity") or "info").lower() for row in rows],"event severity")
+            words.get(str(row.get("severity") or "info").lower(),str(row.get("severity")).lower())
+            for row in rows],"event severity")
         require(bar.get_by_role("button",name="Назад").is_disabled() and
                 bar.get_by_role("button",name="Далі").is_enabled()==bool(payload.get("has_more")),
                 "event paging")

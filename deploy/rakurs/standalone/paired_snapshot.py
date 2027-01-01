@@ -39,6 +39,9 @@ FIELD_LAYOUT = {
     "p3_0154": (587, "V"), "p3_0155": (587, "%"),
     "p3_0156": (587, "W"), "p3_0160": (587, "A"),
     "p3_0161": (587, "Ah"),
+    # Inverter power losses: same core frame, display-only beside the
+    # balance residual. Never part of the balance arithmetic.
+    "p3_0195": (587, "W"),
     "p3_0119": (210, "A"),
     "p3_0168": (604, "W"), "p3_0179": (604, "W"),
     "p3_0184": (604, "W"), "p3_0194": (604, "W"),

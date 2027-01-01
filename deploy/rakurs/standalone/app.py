@@ -345,7 +345,48 @@ def database_error(error):
     LOGGER.warning("Database failure: type=%s mysql_errno=%s endpoint=%s dbread_ms=%.1f dbread_count=%s stages=%s",
                    type(error).__name__, code, request.endpoint, g.get("db_read_ms",0),
                    g.get("db_read_count",0), ",".join(f"{k}:{v:.1f}ms" for k,v in g.get("analytics_timings",{}).items()))
-    return jsonify({"data_source": "mysql", "error": "База Rakurs недоступна"}), 503
+    timeout = database_timeout(error)
+    message = ("Запит до бази Rakurs перевищив час очікування. Спробуйте ще раз за хвилину."
+               if timeout else "База Rakurs недоступна")
+    reason = "timeout" if timeout else "unavailable"
+    if not request.path.startswith("/api/"):
+        # Browser pages get a readable page instead of raw JSON. The text is
+        # fixed: no SQL, error arguments or request values are echoed.
+        page = ("<!doctype html><html lang=\"uk\"><head><meta charset=\"utf-8\">"
+                "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                "<title>RAKURS · тимчасово недоступно</title></head><body>"
+                "<main><h1>Дані тимчасово недоступні</h1><p>" + message + "</p>"
+                "<p><a href=\"/\">Повернутися на головну</a></p></main></body></html>")
+        response = app.response_class(page, status=503, mimetype="text/html")
+    else:
+        response = jsonify({"data_source": "mysql", "error": message, "reason": reason})
+        response.status_code = 503
+    response.headers["Retry-After"] = "30" if timeout else "60"
+    if g.get("rakurs_user") and "request_started" in g:
+        # Stage timings only (fixed internal labels), so a failed analytics
+        # call shows which stage ran out of time.
+        response.headers["Server-Timing"] = (
+            f'app;dur={(perf_counter()-g.request_started)*1000:.2f}, '
+            f'dbread;dur={g.get("db_read_ms",0):.2f};desc="{g.get("db_read_count",0)} reads", '
+            f'failure;desc="{reason}"')
+        for label,ms in g.get("analytics_timings",{}).items():
+            response.headers["Server-Timing"] += f", {label};dur={ms:.2f}"
+    return response
+
+
+def database_timeout(error):
+    """True for a query that ran out of time, not for an unreachable server.
+
+    2013 with a timeout message is pymysql's read_timeout; 3024 is MySQL's
+    MAX_EXECUTION_TIME; 1317 is an interrupted statement.
+    """
+    if isinstance(error, (TimeoutError,)):
+        return True
+    if isinstance(error, pymysql.MySQLError) and error.args and isinstance(error.args[0], int):
+        code = error.args[0]
+        text = str(error.args[1]) if len(error.args) > 1 else ""
+        return code in (3024, 1317) or (code == 2013 and "timed out" in text)
+    return False
 
 
 # Primary Rakurs page contains server-rendered MySQL readings as well as
@@ -513,10 +554,13 @@ DEYE_SUMMARY = (
 
 
 def _display_decimal(value):
+    """HTML display only (server pages): Ukrainian decimal comma."""
     if value is None:
         return "—"
     if isinstance(value, Decimal):
-        return format(value.normalize(), "f")
+        return format(value.normalize(), "f").replace(".", ",")
+    if isinstance(value, float):
+        return str(value).replace(".", ",")
     return str(value)
 @lru_cache(maxsize=1)
 def catalog_data():
@@ -2188,7 +2232,10 @@ ANOMALY_RULES={
 ANOMALY_SAMPLE_KEYS=(*INVERTER_ANALYTICS_KEYS,"battery_soc")
 
 def anomaly_sample_rows(devices,start,end):
-    return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end)
+    # Same per-device equality-range query as /api/v1/parallel/inverters
+    # (V74). The single IN form over a whole day exceeded the 6 s read
+    # timeout in production and returned 503 for the anomalies block.
+    return analytics_sample_rows(devices,ANOMALY_SAMPLE_KEYS,start,end,False,True,False)
 
 
 def anomaly_diagnostic_context(topology, observation, cutoff):

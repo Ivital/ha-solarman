@@ -1987,7 +1987,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         self.assertEqual(homepage.status_code, 200)
         html = homepage.get_data(as_text=True)
         self.assertIn("Генерація PV", html)
-        self.assertIn("5.1", html)
+        self.assertIn("5,1", html)
         self.assertIn('data-initial-mode="real"', html)
         self.assertIn("Завантаження стану", html)
         self.assertNotIn(">Архів MySQL</span>", html)
@@ -2122,12 +2122,14 @@ class AuthenticationTests(unittest.TestCase):
             "value_decimal": Decimal("5100"), "value_text": None,
             "quality": "simulated",
         }
-        with patch.object(module, "rows", side_effect=[[ui], [field]]) as query:
+        catalog = [{"signal_key": "pv_power"}]
+        ids = [{"id": 1, "signal_key": "pv_power"}]
+        with patch.object(module, "rows", side_effect=[catalog, ids, [ui], [field]]) as query:
             summary = self.client.get("/deye")
             self.assertEqual(summary.status_code, 200)
             body = summary.get_data(as_text=True)
             self.assertIn("Генерація PV", body)
-            self.assertIn("5.1", body)
+            self.assertIn("5,1", body)
             self.assertIn("DEYE", body)
             self.assertNotIn("/static/app.js", body)
             modbus = self.client.get("/deye/modbus")
@@ -2136,11 +2138,17 @@ class AuthenticationTests(unittest.TestCase):
             self.assertIn("PV Power", modbus_html)
             self.assertIn("0x02A0, 0x02A1", modbus_html)
             self.assertNotIn("/static/app.js", modbus_html)
-            self.assertEqual(query.call_count, 2)
+            self.assertEqual(query.call_count, 4)
             for call in query.call_args_list:
                 self.assertNotIn("WHERE m.quality", call.args[0])
-            self.assertIn("m.device_id=%s", query.call_args_list[0].args[0])
-            modbus_sql, params = query.call_args_list[1].args
+            # /deye must use the explicit-key, primary-key lookup path; the
+            # unscoped correlated subquery times out on the live archive.
+            self.assertIn("FROM rakurs_signals ORDER BY id", query.call_args_list[0].args[0])
+            self.assertEqual(query.call_args_list[1].args[1], ("pv_power",))
+            self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s", query.call_args_list[2].args[0])
+            self.assertNotIn("m.observed_at_utc=(SELECT", query.call_args_list[2].args[0])
+            self.assertEqual(query.call_args_list[2].args[1][:2], (7, 1))
+            modbus_sql, params = query.call_args_list[3].args
             self.assertEqual(params, (7,7))
             self.assertIn("WHERE device_id=%s GROUP BY device_id,field_id", modbus_sql)
             self.assertIn("m.device_id=newest.device_id", modbus_sql)

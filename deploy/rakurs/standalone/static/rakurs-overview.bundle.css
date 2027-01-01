@@ -1521,7 +1521,7 @@ html.rv7-dialog-open,html.rv7-dialog-open body{overflow:hidden;overscroll-behavi
 @media(max-width:760px){
  body[data-theme] .mobile-tabs{min-height:56px;padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}
  body[data-theme] .mobile-tabs a,body[data-theme] .mobile-tabs button{min-height:48px;padding:4px 2px;gap:2px;border-radius:9px}
- body[data-theme] .workarea{padding-bottom:calc(65px + env(safe-area-inset-bottom,0px))}
+ body[data-theme] .workarea{padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
  body[data-theme].rakurs-v7-overview .topbar{padding:4px 10px}
 }
 
@@ -3115,6 +3115,9 @@ body[data-route=overview] .rakurs-energy-records .energy-row-select{padding:3px 
 /* Polling controls: one primary action, a visibly separate stop */
 .settings-save.settings-save-primary{background:var(--ux-accent,#1a5fd0);border-color:var(--ux-accent,#1a5fd0);color:#fff}
 .settings-save.settings-save-danger{border-color:var(--ux-danger,#b42318);color:var(--ux-danger,#b42318);background:transparent}
+/* The themed button rule above has higher specificity; keep the stop visibly red in both themes */
+body[data-theme] .settings-save.settings-save-danger{background:transparent;border:1px solid var(--ux-danger,#b42318);color:var(--ux-danger,#b42318)}
+body[data-theme] .settings-save.settings-save-danger:hover:not(:disabled){background:var(--ux-danger,#b42318);color:var(--ux-surface,#fff)}
 /* History and Archive read as one workspace with a two-way switch */
 .history-mode-switch{display:inline-flex;gap:2px;margin:0 0 12px;padding:3px;border:1px solid var(--ux-line,#dde4ec);border-radius:10px;background:var(--ux-surface,transparent)}
 .history-mode-switch a{padding:6px 16px;border-radius:8px;color:inherit;text-decoration:none;font-weight:600}
@@ -3123,3 +3126,14 @@ body[data-route=overview] .rakurs-energy-records .energy-row-select{padding:3px 
 body[data-theme] .nav a[href="#/jsonl-review"],body[data-theme] .mobile-tabs a[data-route="jsonl-review"],body[data-theme] .mobile-menu-link[data-route="jsonl-review"]{--product-nav-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.65%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M12%204v11m-4-4l4%204%204-4M4%2019h16%22%2F%3E%3C%2Fsvg%3E")}
 .poa-method-note{margin:6px 0 10px}
 .poa-method-note>summary{cursor:pointer;font-weight:600}
+
+/* Register catalogue totals: number above its caption, as KPI cards. */
+body[data-theme] .register-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0}
+body[data-theme] .register-stat{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border:1px solid var(--ux-line);border-radius:12px}
+body[data-theme] .register-stat strong{font-size:22px;line-height:1.1}
+
+/* Slow API read in progress (app.js trackSlowRead). */
+@keyframes rakurs-busy-slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+body[data-theme][data-api-busy="true"]::before{content:"";position:fixed;top:0;left:0;z-index:1300;width:40%;height:3px;
+  background:var(--ux-accent,#2563eb);border-radius:0 3px 3px 0;animation:rakurs-busy-slide 1.1s ease-in-out infinite;pointer-events:none}
+@media(prefers-reduced-motion:reduce){body[data-theme][data-api-busy="true"]::before{animation:none;width:100%;opacity:.6}}
