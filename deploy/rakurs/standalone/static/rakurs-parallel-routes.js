@@ -584,7 +584,7 @@ async function renderParallel(cycle) {
   function paintLiveBalance(){
   liveBalance.replaceChildren();
   const balance=system.balance;
-  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами; «Після втрат» віднімає звіт p3_0195 обох Deye з цього ж пакета.":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
+  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами; «Після втрат» віднімає звіт p3_0195 обох Deye з цього ж пакета; цей звіт рахується з тих самих потужностей (АКБ + PV − вихід інвертора), тому пояснює нев’язку, а не перевіряє її.":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
   if(balance.state==="available"){
     const tiles=element("div","weather-stats");
     const review=model.uiBalanceReview(balance,null,system.losses);
