@@ -357,10 +357,9 @@ def database_error(error):
                 "<title>RAKURS · тимчасово недоступно</title></head><body>"
                 "<main><h1>Дані тимчасово недоступні</h1><p>" + message + "</p>"
                 "<p><a href=\"/\">Повернутися на головну</a></p></main></body></html>")
-        response = app.response_class(page, status=503, mimetype="text/html")
+        response = app.response_class(page, mimetype="text/html")
     else:
         response = jsonify({"data_source": "mysql", "error": message, "reason": reason})
-        response.status_code = 503
     response.headers["Retry-After"] = "30" if timeout else "60"
     if g.get("rakurs_user") and "request_started" in g:
         # Stage timings only (fixed internal labels), so a failed analytics
@@ -371,7 +370,8 @@ def database_error(error):
             f'failure;desc="{reason}"')
         for label,ms in g.get("analytics_timings",{}).items():
             response.headers["Server-Timing"] += f", {label};dur={ms:.2f}"
-    return response
+    # Callers and tests unpack (response, status), as before.
+    return response, 503
 
 
 def database_timeout(error):
