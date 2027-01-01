@@ -447,7 +447,8 @@ async function renderEvents(cycle) {
       if(!run)return;
       if(run.rows.length<3){for(const r of run.rows)deviceBody.appendChild(r);}
       else{
-        const box=element("details","event-group"),head=element("summary","","Обмін Modbus · "+run.label+" · "+displayDeviceKey(run.device)+" · × "+run.rows.length+" поспіль");
+        const devices=[...run.devices].map(displayDeviceKey).join(", ");
+        const box=element("details","event-group"),head=element("summary","","Обмін Modbus · "+run.label+" · "+devices+" · × "+run.rows.length+" поспіль");
         box.appendChild(head);for(const r of run.rows)box.appendChild(r);deviceBody.appendChild(box);
       }
       run=null;
@@ -474,9 +475,11 @@ async function renderEvents(cycle) {
       add(row, marker, info, stamp);
       if(transport){
         const label=record.message||record.event_code;
-        if(run&&(run.code!==record.event_code||run.device!==record.device_key||run.label!==label))flushRun();
-        if(!run)run={code:record.event_code,device:record.device_key,label,rows:[]};
-        run.rows.push(row);
+        // Both Deye time out on the same frame within a second: one group
+        // for the same code and frame, whichever inverter reported it.
+        if(run&&(run.code!==record.event_code||run.label!==label))flushRun();
+        if(!run)run={code:record.event_code,devices:new Set(),label,rows:[]};
+        run.devices.add(record.device_key);run.rows.push(row);
       }else{flushRun();deviceBody.appendChild(row);}
     }
     flushRun();

@@ -225,13 +225,13 @@ async function renderArchive(cycle) {
   const micros=s=>{const k=stampKey(s);return k?Date.parse(k)*1000+Number(k.slice(23,26)):NaN;};
   selected=stampKey(selected);
   const wa=Date.parse(params.get("wa")),wb=Date.parse(params.get("wb"));if(validRange(wa,wb)&&wa<=range.start&&wb>=range.end)whole={start:wa,end:wb};
-  const fullTime=time;
+  const fullTime=typeof exactTime==="function"?exactTime:time;
   const begin=settingsField(fields,"Від (час Києва)",localValue(new Date(range.start)),"datetime-local");
   const end=settingsField(fields,"До (час Києва)",localValue(new Date(range.end)),"datetime-local");
   const action=(label,fn)=>{const b=element("button","rv7-range",label);b.type="button";b.onclick=fn;return b;};
   const MAX_SERIES=8, READ_CONCURRENCY=2, EXPORT_LIMIT=250000;
   const systemSeries=[["pv_power","Сонячна генерація"],["load_power","Офіс"],["battery_power","АКБ"],["grid_power","Мережа"],["generator_power","Генератор"]];
-  const scopeField=systemMode?settingsField(fields,"Джерело системних інтервалів",systemScope,"select",[["native_branch_sum","Сума гілок"],["master_external_ct","Зовнішні CT MASTER"]]):null;
+  const scopeField=systemMode?settingsField(fields,"Джерело системних інтервалів",systemScope,"select",[["native_branch_sum","Сума гілок"],["master_external_ct","Зовнішні CT MASTER (не підтверджено)"]]):null;
   if(systemMode)for(const c of [search,picker,device])c.parentElement.remove();
   let preferredDevice=device.value,exportJob=null;
   const csvCell=(v,numeric=false)=>{
@@ -435,7 +435,7 @@ async function renderArchive(cycle) {
         if(r.state==="empty"){card.appendChild(element("small","","За період немає первинних записів."));}
         else if(r.method!=="stored_timestamp_gaps_v1"||r.state!=="available"){card.appendChild(element("small","","Діагностика недоступна."));}
         else{
-          const seconds=n=>n==null?"—":pretty(n/1000000,6)+" с";
+          const seconds=n=>n==null?"—":pretty(n/1000000,3)+" с";
           add(card,element("small","","Записів: "+r.record_count+" · числових: "+r.finite_count),
             element("small","","Якість: "+Object.entries(r.quality_counts||{}).map(([q,n])=>q+": "+n).join("; ")),
             element("small","","Перший / останній: "+fullTime(stampKey(r.first_at))+" — "+fullTime(stampKey(r.last_at))),
@@ -454,7 +454,9 @@ async function renderArchive(cycle) {
     const raw=String(v).trim();
     // Decimal zero may be serialized as 0E-9; preserve other exact digits.
     if(/^[+-]?0+(?:\.0*)?(?:[eE][+-]?\d+)?$/.test(raw))return "0";
-    return raw.replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1").replace(".",",");
+    // Three decimals are enough to read; the exact value stays in CSV export.
+    const n=Number(raw),shown=Math.abs(n)>=1000?pretty(n,1):pretty(n,3);
+    return shown;
   };
   async function select(stamp){
     const t=stampKey(stamp);if(!t)return;

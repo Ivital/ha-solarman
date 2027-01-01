@@ -21,6 +21,7 @@ from collections import OrderedDict
 from copy import deepcopy
 
 import pymysql
+from werkzeug.exceptions import HTTPException
 from flask import Flask, abort, g, has_app_context, jsonify, render_template, request, redirect, url_for
 from .parallel_support import MODEL as PARALLEL_MODEL, SIGNAL_KEYS as PARALLEL_SIGNAL_KEYS, describe_topology
 from .mysql_transport import mysql_connect, mysql_transport_state
@@ -333,6 +334,20 @@ def secure_headers(response):
             response.headers["Server-Timing"] += f', readcache;desc="{g.read_cache_state}"'
         for label,ms in g.get("analytics_timings",{}).items():
             response.headers["Server-Timing"] += f", {label};dur={ms:.2f}"
+    return response
+
+
+@app.errorhandler(HTTPException)
+def api_http_error(error):
+    """API clients get JSON errors; browser pages keep Flask's HTML pages."""
+    if not request.path.startswith("/api/") or error.code is None or error.code < 400:
+        return error
+    response = jsonify({"error": error.name, "status": error.code, "description": error.description})
+    response.status_code = error.code
+    for key in ("Retry-After", "Allow", "WWW-Authenticate"):
+        value = dict(error.get_headers()).get(key)
+        if value:
+            response.headers[key] = value
     return response
 
 
@@ -1642,6 +1657,37 @@ def profile_reading(row, lo, hi, tolerance=None):
     return out
 
 
+def counter_windows_state(windows,lo,hi,tolerance=None):
+    """full / partial / unaligned for counter windows describing one interval.
+
+    Without a tolerance the historic contract holds: identical ends inside
+    [lo, hi]. With a tolerance each window is its own physical read series
+    (the two inverters are polled independently), so ends may differ by less
+    than the tolerance, and a window is full when both ends are boundary reads
+    within the tolerance after the boundary.
+    """
+    ws=[w for w in windows]
+    if not ws or any(w is None for w in ws):
+        return "unaligned"
+    if not tolerance:
+        if len({w[:2] for w in ws})!=1 or not lo<=ws[0][0]<ws[0][1]<=hi:
+            return "unaligned"
+        return "full" if ws[0][:2]==(lo,hi) else "partial"
+    if not all(lo<=w[0]<w[1]<hi+tolerance for w in ws):
+        return "unaligned"
+    if all(boundary_complete(w[0],w[1],lo,hi,tolerance) for w in ws):
+        return "full"
+    firsts=[w[0] for w in ws];lasts=[w[1] for w in ws]
+    if max(firsts)-min(firsts)>=tolerance or max(lasts)-min(lasts)>=tolerance:
+        return "unaligned"
+    return "partial"
+
+
+def counter_windows_span(windows):
+    ws=list(windows)
+    return min(w[0] for w in ws),max(w[1] for w in ws)
+
+
 def energy_profile_request():
     period=request.args.get("period","day")
     if period not in {"day","month","year"}:
@@ -1660,6 +1706,9 @@ def energy_profile_request():
 
 def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=True,preloaded=None,legacy_calendar=False):
     buckets=profile_bounds(day,period)
+    # Hourly counter boundaries are scheduled reads taken shortly after the
+    # UTC hour; exact-microsecond matching never closed a live hour.
+    tolerance=COUNTER_BOUNDARY_TOLERANCE if hourly and period=="day" else None
     if devices is None:
         devices=parallel_registered_devices()
     read=hourly_counter_rows if hourly and period=="day" else profile_counter_rows
@@ -1683,7 +1732,7 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
     if preloaded is not None:
         found=preloaded
     elif hourly and period=="day" and len(requests)>1:
-        for r in hourly_counter_batch_rows(requests,buckets):
+        for r in hourly_counter_batch_rows(requests,buckets,tolerance=tolerance):
             found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
     elif period=="month" and len(requests)==2 and not compare_shared and not legacy_calendar:
         # Only the measured two-slot monthly scenario is promoted in V76.
@@ -1691,22 +1740,78 @@ def build_energy_profile(day,period,compare_shared=False,devices=None,hourly=Tru
             found[(r["device_id"],r["signal_key"],int(r["bucket"]))]=r
     else:
         for device_id,keys in requests:
-            for r in read(device_id,keys,buckets):
+            for r in read(device_id,keys,buckets,tolerance=tolerance):
                 found[(device_id,r["signal_key"],int(r["bucket"]))]=r
     output=[]
     for i,(lo,hi,label,local_key) in enumerate(buckets):
         values={}
         for channel,source in channels.items():
             row=found.get((source[0]["id"],source[1],i)) if source else None
-            values[channel]=profile_reading(row,lo,hi)
+            values[channel]=profile_reading(row,lo,hi,tolerance)
         bucket={"start":lo,"end":hi,"label":label,"local_key":local_key,"channels":values}
         if compare_shared:
-            bucket["secondary_shared"]={key:profile_reading(found.get((secondary["id"],key,i)) if secondary else None,lo,hi) for key in ENERGY_COUNTERS[1:]}
+            bucket["secondary_shared"]={key:profile_reading(found.get((secondary["id"],key,i)) if secondary else None,lo,hi,tolerance) for key in ENERGY_COUNTERS[1:]}
         output.append(bucket)
     return {"period":period,"date":day.date().isoformat(),"buckets":output,
             "sources":{k:{"device":v[0]["device_key"],"key":v[1]} for k,v in channels.items() if v},
+            "boundary_tolerance_seconds":tolerance.total_seconds() if tolerance else 0,
             "aggregation_verified":False}
 
+
+
+
+# Two inverters draw their own supply around the clock, so the counter
+# residual never settles at zero. Its expected level is read from history:
+# the median residual of full night hours (no PV) over the previous days.
+NIGHT_BASELINE_DAYS=7
+NIGHT_BASELINE_MIN_HOURS=6
+_NIGHT_RESIDUAL_CACHE=OrderedDict()
+_NIGHT_RESIDUAL_LOCK=Lock()
+
+
+def night_residual_hours(day):
+    """Residual kWh of each full hour of one past day with zero PV energy.
+
+    A one-hour residual in kWh equals its average residual power in kW.
+    """
+    report=balance_report(build_energy_profile(day,"day",compare_shared=False,hourly=True))
+    hours=[]
+    for row in report["buckets"]:
+        if row.get("state")!="full" or not row.get("balance"):
+            continue
+        pv=[row["channels"].get(k,{}).get("value") for k in ("pv1","pv2")]
+        if any(v is None for v in pv) or any(Decimal(str(v))!=0 for v in pv):
+            continue
+        hours.append(Decimal(str(row["balance"]["residual_kwh"])))
+    return hours
+
+
+def night_residual_baseline(today):
+    """Median night residual power over NIGHT_BASELINE_DAYS completed days."""
+    from statistics import median
+    values=[];days=[]
+    for k in range(NIGHT_BASELINE_DAYS,0,-1):
+        d=today-timedelta(days=k)
+        key=d.isoformat()
+        with _NIGHT_RESIDUAL_LOCK:
+            hours=_NIGHT_RESIDUAL_CACHE.get(key)
+        if hours is None:
+            # Completed days are immutable archive; keep a small bounded cache.
+            hours=night_residual_hours(datetime(d.year,d.month,d.day))
+            with _NIGHT_RESIDUAL_LOCK:
+                _NIGHT_RESIDUAL_CACHE[key]=hours
+                while len(_NIGHT_RESIDUAL_CACHE)>4*NIGHT_BASELINE_DAYS:
+                    _NIGHT_RESIDUAL_CACHE.popitem(last=False)
+        values.extend(hours)
+        days.append({"date":key,"night_hours":len(hours)})
+    base={"method":"night_residual_median_v1","history_days":NIGHT_BASELINE_DAYS,
+          "minimum_hours":NIGHT_BASELINE_MIN_HOURS,"hours":len(values),"days":days,
+          "physical_loss_verified":False}
+    if len(values)<NIGHT_BASELINE_MIN_HOURS:
+        return {"state":"insufficient_history","baseline_kw":None,**base}
+    ordered=sorted(values)
+    q=lambda f:ordered[min(len(ordered)-1,int(f*(len(ordered)-1)+.5))]
+    return {"state":"available","baseline_kw":median(values),"p25_kw":q(.25),"p75_kw":q(.75),**base}
 
 
 def bounded_counter_profile(day,period,compare=False,calendar=False,branch_sum=False):
@@ -1844,6 +1949,7 @@ def consumption_indicators(buckets,totals,matched_seconds):
 
 def balance_report(profile):
     """Algebra of stored counter deltas, not a physical efficiency/loss claim."""
+    tolerance=timedelta(seconds=profile.get("boundary_tolerance_seconds") or 0) or None
     totals={k:Decimal(0) for k in BALANCE_CHANNELS}
     output=[]
     expected_seconds=matched_seconds=0
@@ -1863,7 +1969,7 @@ def balance_report(profile):
             a,c=windows[k],counter_window(b.get("secondary_shared",{}).get(k,{}))
             if a is None or c is None:
                 result={"state":"unavailable","delta":None}
-            elif a[:2]!=c[:2]:
+            elif counter_windows_state((a,c),lo,hi,tolerance)=="unaligned":
                 result={"state":"unaligned","delta":None}
             else:
                 d=c[2]-a[2]
@@ -1874,30 +1980,29 @@ def balance_report(profile):
              "channels":channels,"shared_comparison":comparison,"balance":None}
         if any(v is None for v in windows.values()):
             row["state"]="missing_or_invalid"
-        elif len({v[:2] for v in windows.values()})!=1:
+        elif counter_windows_state(windows.values(),lo,hi,tolerance)=="unaligned":
             row["state"]="unaligned"
         else:
-            first,last=windows["pv1"][:2]
-            if not lo<=first<last<=hi:
-                row["state"]="unaligned"
-            else:
-                v={k:w[2] for k,w in windows.items()}
-                incoming=v["pv1"]+v["pv2"]+v["grid_import_total"]+v["battery_discharge_total"]
-                outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
-                seconds=(last-first).total_seconds()
-                full=first==lo and last==hi
-                row.update(state="full" if full else "partial",balance={"first_at":first,"last_at":last,"seconds":seconds,
-                           "incoming_kwh":incoming,"outgoing_kwh":outgoing,"residual_kwh":incoming-outgoing})
-                matched_buckets+=1
-                full_buckets+=int(full)
-                matched_seconds+=seconds
-                for k in totals:
-                    totals[k]+=v[k]
-                    gap=channels[k].get("max_gap_seconds")
-                    if gap is not None:
-                        q=sampling[k]
-                        q["windows_with_gap"]+=1
-                        q["max_gap_seconds"]=gap if q["max_gap_seconds"] is None else max(q["max_gap_seconds"],gap)
+            first,last=counter_windows_span(windows.values())
+            v={k:w[2] for k,w in windows.items()}
+            incoming=v["pv1"]+v["pv2"]+v["grid_import_total"]+v["battery_discharge_total"]
+            outgoing=v["load_energy_total"]+v["grid_export_total"]+v["battery_charge_total"]
+            full=counter_windows_state(windows.values(),lo,hi,tolerance)=="full"
+            # A full tolerant window covers the whole hour; never report more
+            # seconds than the calendar interval holds.
+            seconds=(hi-lo).total_seconds() if full else (min(last,hi)-first).total_seconds()
+            row.update(state="full" if full else "partial",balance={"first_at":first,"last_at":last,"seconds":seconds,
+                       "incoming_kwh":incoming,"outgoing_kwh":outgoing,"residual_kwh":incoming-outgoing})
+            matched_buckets+=1
+            full_buckets+=int(full)
+            matched_seconds+=seconds
+            for k in totals:
+                totals[k]+=v[k]
+                gap=channels[k].get("max_gap_seconds")
+                if gap is not None:
+                    q=sampling[k]
+                    q["windows_with_gap"]+=1
+                    q["max_gap_seconds"]=gap if q["max_gap_seconds"] is None else max(q["max_gap_seconds"],gap)
         if row["state"] in counts:counts[row["state"]]+=1
         output.append(row)
     summary={"expected_seconds":expected_seconds,"matched_seconds":matched_seconds,
@@ -1996,23 +2101,24 @@ def battery_statistics(items):
             "max":max(r["maximum"] for r in valid) if count else None}
 
 
-def battery_analytics_report(buckets,counters,measurements,capacity=None,source=None):
+def battery_analytics_report(buckets,counters,measurements,capacity=None,source=None,tolerance=None):
     expected_seconds=matched_seconds=0.
     matched=full=0
     charge=discharge=Decimal(0)
     output=[]
     for i,(lo,hi,label,local_key) in enumerate(buckets):
         expected_seconds+=(hi-lo).total_seconds()
-        reads={k:profile_reading(counters.get((i,k)),lo,hi) for k in BATTERY_COUNTERS}
+        reads={k:profile_reading(counters.get((i,k)),lo,hi,tolerance) for k in BATTERY_COUNTERS}
         a,b=(counter_window(reads[k]) for k in BATTERY_COUNTERS)
         state="missing_or_invalid"
         energy=None
         if a is not None and b is not None:
-            if a[:2]!=b[:2] or not lo<=a[0]<a[1]<=hi:
+            aligned=counter_windows_state((a,b),lo,hi,tolerance)
+            if aligned=="unaligned":
                 state="unaligned"
             else:
-                seconds=(a[1]-a[0]).total_seconds()
-                state="full" if a[:2]==(lo,hi) else "partial"
+                state=aligned
+                seconds=(hi-lo).total_seconds() if state=="full" else (min(a[1],hi)-a[0]).total_seconds()
                 matched+=1;full+=int(state=="full");matched_seconds+=seconds
                 charge+=a[2];discharge+=b[2]
                 energy={"first_at":a[0],"last_at":a[1],"seconds":seconds,"charge_kwh":a[2],
@@ -2142,7 +2248,7 @@ def night_history_profile(day,buckets,primary,today,preloaded=None):
     if preloaded is not None:
         records=preloaded
     elif primary:
-        for r in hourly_counter_rows(primary["id"],["load_energy_total"],history):
+        for r in hourly_counter_rows(primary["id"],["load_energy_total"],history,tolerance=COUNTER_BOUNDARY_TOLERANCE):
             records[int(r["bucket"])]=r
     zone=ZoneInfo("Europe/Kyiv")
     def key(stamp):
@@ -2150,9 +2256,9 @@ def night_history_profile(day,buckets,primary,today,preloaded=None):
         return local.hour,local.fold
     groups={}
     for i,(lo,hi,_,_) in enumerate(history):
-        r=profile_reading(records.get(i),lo,hi)
+        r=profile_reading(records.get(i),lo,hi,COUNTER_BOUNDARY_TOLERANCE)
         w=counter_window(r)
-        if r["status"]=="full" and w is not None and w[:2]==(lo,hi):
+        if r["status"]=="full" and w is not None:
             groups.setdefault(key(lo),[]).append(w[2])
     out=[]
     for lo,hi,label,local_key in buckets:
@@ -2524,7 +2630,7 @@ def anomaly_counter_inputs(day,buckets,devices,today,legacy=False):
               (primary["id"],[k for k in ENERGY_COUNTERS if k!="load_energy_total"],offset)]
     segments.extend((d["id"],list(ENERGY_COUNTERS),offset) for d in devices if d["id"]!=primary["id"])
     daily={};baseline={}
-    for r in hourly_counter_segment_rows(segments,windows):
+    for r in hourly_counter_segment_rows(segments,windows,tolerance=COUNTER_BOUNDARY_TOLERANCE):
         i=int(r["bucket"])
         if i>=offset:
             daily[(r["device_id"],r["signal_key"],i-offset)]={**r,"bucket":i-offset}
@@ -2637,14 +2743,20 @@ def heatmap_range_rows(requests,buckets):
     """
     if not buckets:return []
     if len(requests)>2 or len({d for d,_ in requests})!=len(requests):raise ValueError("Expected distinct registered devices")
-    return hourly_counter_segment_rows([(d,keys,0) for d,keys in requests],buckets)
+    return hourly_counter_segment_rows([(d,keys,0) for d,keys in requests],buckets,tolerance=COUNTER_BOUNDARY_TOLERANCE)
 
 
-def hourly_counter_segment_rows(segments,buckets):
-    """Bounded indexed ranges on a shared UTC hour axis, disjoint signal sets."""
+def hourly_counter_segment_rows(segments,buckets,tolerance=None):
+    """Bounded indexed ranges on a shared UTC hour axis, disjoint signal sets.
+
+    With a tolerance a read within it after an hour boundary closes the
+    previous hour too, as in hourly_counter_rows.
+    """
     if not buckets:return []
     if len(segments)>3 or len({d for d,_,_ in segments})>2:raise ValueError("Too many counter ranges")
     lo,hi=hourly_bounds(buckets)
+    shared,tol=hourly_boundary_sql(tolerance)
+    hi=hi+timedelta(microseconds=max(tol-1,0))
     queries=[];params=[];seen=set()
     for device_id,keys,index in segments:
         if not isinstance(index,int) or not 0<=index<len(buckets):raise ValueError("Invalid counter range")
@@ -2665,8 +2777,7 @@ def hourly_counter_segment_rows(segments,buckets):
                 "LAG(us) OVER (PARTITION BY device_id,sid ORDER BY t) AS prev_us FROM raw), "
                 "assigned AS (SELECT (us DIV 3600000000)-c.previous_hour AS bucket,ordered.* "
                 "FROM ordered CROSS JOIN (SELECT 0 AS previous_hour UNION ALL SELECT 1) c "
-                "WHERE (c.previous_hour=0 AND us<%s) OR "
-                "(c.previous_hour=1 AND us>0 AND MOD(us,3600000000)=0)) "
+                "WHERE (c.previous_hour=0 AND us<%s) OR "+shared+") "
                 "SELECT device_id,bucket,signal_key,unit,COUNT(*) AS n,COUNT(v) AS valid_n,MIN(t) AS first_at,"
                 "MAX(t) AS last_at,MIN(v) AS opening,MAX(v) AS closing,"
                 "SUM(CASE WHEN prev_us>=bucket*3600000000 AND prev>v THEN 1 ELSE 0 END) AS decreases,"
@@ -2717,6 +2828,9 @@ def compact_heatmap_reading(r):
 
 
 def energy_heatmap_report(buckets,metric,devices,found,compact=False,legacy=False):
+    # Rows come from heatmap_range_rows, which shares boundary reads within
+    # COUNTER_BOUNDARY_TOLERANCE after each hour.
+    tolerance=COUNTER_BOUNDARY_TOLERANCE
     labels=heatmap_calendar_labels(tuple(buckets))
     slots={int(d["slot_no"]):d for d in devices}
     members=HEATMAP_METRICS[metric]
@@ -2738,16 +2852,18 @@ def energy_heatmap_report(buckets,metric,devices,found,compact=False,legacy=Fals
                               "offset":offset,"state":"missing","value":None,
                               "readings":[{**source,"value":None,"status":"missing"} for source in sources]})
             continue
-        readings=[profile_reading(row,lo,hi) for row in raw]
+        # Boundary offsets are a forecast diagnostic; the heatmap wire format
+        # (full and compact alike) carries the reading window only.
+        readings=[{k:v for k,v in profile_reading(row,lo,hi,tolerance).items() if k!="boundary_offsets_seconds"} for row in raw]
         windows=[counter_window(r) for r in readings]
         value=None
         if any(w is None for w in windows):
             state="reset" if any(r["status"]=="reset" for r in readings) else "invalid" if any(r["status"]=="invalid" for r in readings) else "missing"
-        elif len({w[:2] for w in windows})!=1 or not lo<=windows[0][0]<windows[0][1]<=hi:
+        elif counter_windows_state(windows,lo,hi,tolerance)=="unaligned":
             state="unaligned"
         else:
             value=sum(w[2] for w in windows)
-            state="full" if windows[0][:2]==(lo,hi) else "partial"
+            state=counter_windows_state(windows,lo,hi,tolerance)
             if state=="full":
                 full+=1;total+=value
                 maximum=value if maximum is None else max(maximum,value)
@@ -3811,6 +3927,50 @@ MODBUS_FIELD_UK={
     "v1053_0217":"Температура BMS","v1053_0512":"Загальне напрацювання генератора",
     "v1053_0539":"Добове напрацювання генератора",
 }
+# Value meanings from the reference Deye profile (deye_p3.yaml lookups).
+# Display only: the stored measurement stays the raw register value.
+_CHARGE_SOURCE={0:"Вимкнено",1:"Мережа",2:"Генератор",3:"Мережа й генератор"}
+MODBUS_VALUE_UK={
+    "p3_0017":{0:"Свинцево-кислотна, чотириступеневий заряд",1:"Літієва (за BMS)"},
+    "p3_0029":{0:"За напругою",1:"За ємністю (SOC)",2:"Без АКБ"},
+    "p3_0050":{0:"Генератор",1:"SmartLoad",2:"Мікроінвертор"},
+    "p3_0055":{0:"220/380 В",1:"230/398 В",2:"240/415 В",3:"120/208 В",4:"133/220 В",5:"100/173 В"},
+    "p3_0057":{0:"Звичайний",1:"Мережа",2:"Генератор",3:"Мережа й генератор"},
+    "p3_0058":{0:"Спершу АКБ",1:"Спершу навантаження"},
+    "p3_0059":{0:"Пріоритет експорту",1:"Без експорту, живлення навантаження",2:"Без експорту за CT"},
+    "p3_0065":{0:"Вимкнено",3:"Понеділок",5:"Вівторок",9:"Середа",17:"Четвер",33:"П'ятниця",
+               65:"Субота",129:"Неділя",63:"Робочі дні",193:"Вихідні",255:"Увесь тиждень"},
+    **{f"p3_{n:04d}":_CHARGE_SOURCE for n in range(90,96)},
+    "p3_0102":{0:"50 Гц",1:"60 Гц"},
+    "p3_0112":{0:"Вимкнено"},
+    "p3_0125":{0:"PYLON",1:"Tianbangda",2:"KOK",3:"Keith",4:"Toppai",5:"Peneng 485",
+               6:"Jeris 485",7:"Sunwoda 485",8:"Xinrui 485",9:"Tianbangda 485",10:"Shenggao CAN"},
+}
+MODBUS_SWITCH_KEYS={"p3_0030","p3_0047","p3_0048","p3_0049","p3_0061","p3_0062","p3_0064",
+                    "p3_0096","p3_0097","p3_0098","p3_0099","p3_0100","p3_0107"}
+MODBUS_UNIT_UK={"mV/*C":"мВ/°C","mV/°C":"мВ/°C"}
+
+
+def modbus_value_label(key,row):
+    """Readable meaning of a select/switch register, or None."""
+    raw=row.get("value_text")
+    number=None
+    if isinstance(raw,str) and re.fullmatch(r"(0x)?[0-9A-Fa-f]{1,4}",raw.strip()):
+        number=int(raw.strip(),16)
+    elif raw is None and row.get("value_decimal") is not None:
+        try:
+            value=Decimal(str(row["value_decimal"]))
+        except (ValueError,TypeError,ArithmeticError):
+            return None
+        if value.is_finite() and value==value.to_integral_value():
+            number=int(value)
+    if number is None:
+        return None
+    if key in MODBUS_SWITCH_KEYS:
+        return {0:"Вимкнено",1:"Увімкнено"}.get(number)
+    return MODBUS_VALUE_UK.get(key,{}).get(number)
+
+
 MODBUS_MODULE_LABELS={
     "Serial Number":"Серійний номер","Voltage":"Напруга","Current":"Струм",
     "Max Cell Temperature":"Максимальна температура комірки",
@@ -3840,10 +4000,15 @@ def annotate_modbus_availability(data,device):
         module=re.fullmatch(r"Battery ([1-9]|1[0-9]|20)",group or "")
         if key in MODBUS_FIELD_UK:
             row["field_name_uk"]=MODBUS_FIELD_UK[key]
+        label=modbus_value_label(key,row)
+        if label:
+            row["value_label_uk"]=label
+        if row.get("unit") in MODBUS_UNIT_UK:
+            row["unit_uk"]=MODBUS_UNIT_UK[row["unit"]]
         if module:
             prefix=group
             suffix=name[len(prefix):].strip() if isinstance(name,str) and (name==prefix or name.startswith(prefix+" ")) else None
-            row["group_name_uk"]="Група АКБ у каталозі "+module[1]
+            row["group_name_uk"]="Модуль АКБ "+module[1]+" (розширений протокол BMS)"
             if suffix in MODBUS_MODULE_LABELS:
                 row["field_name_uk"]="Модуль "+module[1]+" · "+MODBUS_MODULE_LABELS[suffix]
         elif group in MODBUS_GROUP_UK:

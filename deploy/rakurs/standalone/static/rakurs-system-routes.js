@@ -605,13 +605,13 @@ async function renderJsonlReview(cycle){
 }
 
 async function renderSettings(cycle) {
+  section("Керування інверторами та опитуванням",
+    "Налаштування зберігаються в MySQL · лише читання FC03/FC04");
   if(state.role==="admin"){
     const intake=panel("Імпорт даних","Архів RAKURS і таблиці Deye / Solarman.");
     const link=element("a","parallel-open-link","Відкрити імпорт даних");link.href="#/jsonl-review";
     intake.appendChild(link);main.appendChild(intake);
   }
-  section("Керування інверторами та опитуванням",
-    "Налаштування зберігаються в MySQL · лише читання FC03/FC04");
   let cfg;
   try { cfg=await api("/config"); }
   catch(error) {
@@ -817,7 +817,7 @@ async function renderSettings(cycle) {
 
 function renderCaptureReview(health,cycle) {
   const root=panel("Інженерне приймання Modbus",
-    "Перевірка збережених групових кадрів · 41 параметр профілю V64 · лише читання");
+    "Перевірка збережених групових кадрів першого приймання (41 параметр) · лише читання · чинний каталог нижче");
   root.className+=" settings-panel capture-review";
   const catalog=element("p","subtle modbus-catalog-summary","Чинний каталог Modbus: завантаження…");
   root.appendChild(catalog);
@@ -980,7 +980,7 @@ async function renderSystem(cycle) {
     ["База", "rakurs"],
     ["Джерело", "MySQL"],
     ["Пристрої у базі", status ? status.registered_devices : "—"],
-    ["Показники у базі", status ? (status.stored_signal_count ?? status.displayed_signals ?? "—") : "—"],
+    ["Показники у базі (сигнали, не поля каталогу)", status ? (status.stored_signal_count ?? status.displayed_signals ?? "—") : "—"],
     ["Архів вимірювань", status?.has_stored_samples ? "Є записи" : status ? "Порожній" : "Недоступний"],
     ["Автоматичне опитування", pollingState(polling)]
   ].forEach(pair => {

@@ -160,7 +160,7 @@ async function renderEnergyBalance(cycle,host,devices){
   date.value=fmtDate(Number.isFinite(anchor)?anchor:Date.now());
   const run=element("button","rv7-range","Розрахувати баланс");run.type="button";
   const source=element("select","");source.setAttribute("aria-label","Джерело енергобалансу");
-  for(const [value,label] of [["branch-calendar-v1","Лічильники гілок · V1"],["native_branch_sum","Інтеграл V2 · мережа: сума гілок"],["master_external_ct","Інтеграл V2 · мережа: CT MASTER"]]){
+  for(const [value,label] of [["branch-calendar-v1","Лічильники гілок · V1"],["native_branch_sum","Інтеграл V2 · мережа: сума гілок"],["master_external_ct","Інтеграл V2 · мережа: CT MASTER · не підтверджено"]]){
     const o=element("option","",label);o.value=value;source.appendChild(o);
   }
   add(controls,period,date,source,run);
@@ -183,11 +183,12 @@ async function renderEnergyBalance(cycle,host,devices){
         if(data.schema!=="rakurs-site-daily-rollup-v2"||data.cache!=="persisted_v2"||data.date!==requestedDate||data.period!==requestedPeriod||!s){
           out.replaceChildren(createEmpty("Зведений період недоступний","Дані V1 не підставляються. Перевірте період або стан служби Rollup."));return;
         }
-        const M=window.RakursV7Model,view=M.siteRollupView(data,scope);
+        const M=window.RakursV7Model,view=M.siteRollupView(data,scope),ct=scope==="master_external_ct"?M.siteRollupCtCheck(data):null;
         const fmt=(v)=>v==null?"—":M.formatNumber(v,3)+" кВт·год";
         out.replaceChildren(element("p","subtle","П'ять каналів, включно з генератором. "+(scope==="native_branch_sum"?"Мережа: сума нативних гілок.":"Мережа: зовнішній CT MASTER.")+" Фізичний напрямок та межа обліку ще не підтверджені. Нев'язка не є виміряними втратами."));
+        if(ct?.state==="suspect")out.appendChild(element("p","status-warning","CT MASTER бачить лише "+M.formatNumber(100*ct.ratio,0)+" % імпорту суми гілок ("+fmt(ct.ctKwh)+" проти "+fmt(ct.branchKwh)+"). Схоже, трансформатори струму охоплюють не весь ввід, тому нев'язку за CT MASTER не показано. Перевірте схему підключення CT на об'єкті."));
         const stats=element("div","weather-stats");
-        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + генератор"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний потік генератора"],["Нев'язка",s.residual_kwh,"Надходження мінус витрати"]]){
+        for(const [label,value,note] of [["Надходження",s.incoming_kwh,"PV + імпорт + розряд + генератор"],["Витрати",s.outgoing_kwh,"Офіс + експорт + заряд + зворотний потік генератора"],["Нев'язка",ct?.state==="suspect"?null:s.residual_kwh,ct?.state==="suspect"?"Не розраховано: CT MASTER не охоплює весь ввід":"Надходження мінус витрати"]]){
           const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",fmt(value)),element("small","subtle",note));stats.appendChild(tile);
         }
         add(out,stats,element("p","subtle","Покриття: "+val(s.coverage_pct)+"% · "+s.available_days+" / "+s.elapsed_days+" діб із даними · "+val(Number(s.covered_seconds)/3600)+" год покрито · "+val(Number(s.excluded_seconds)/3600)+" год виключено. Підсумок тільки за покритими відрізками, не повний облік за неповного покриття."));
@@ -531,7 +532,7 @@ async function renderParallel(cycle) {
     const last=stamps.length?Math.max(...stamps):null,age=last===null?null:(Date.now()-last)/1000;
     const status=d.telemetry_error?"Помилка читання":age===null?"Немає записів":age< -60?"Некоректний час":age<=120?"Свіжі записи":age<=600?"Затримка":"Архівні записи";
     const tile=element("div","weather-stat");
-    add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Останній запис інвертора · давність: "+pretty(age/3600,2)+" год":"Останній запис інвертора"));
+    add(tile,element("small","","Deye №"+d.slot_no+" · "+status),element("strong","",last===null?"—":time(new Date(last).toISOString())),element("small","subtle",age!==null&&age>=0?"Останній запис інвертора · давність: "+(age<3600?Math.max(0,Math.round(age/60))+" хв":pretty(age/3600,1)+" год"):"Останній запис інвертора"));
     freshness.appendChild(tile);
   }
   for(const [key,label] of [["load_power","Офіс"],["grid_power","Мережа"],["battery_power","АКБ"],["battery_soc","Заряд АКБ"]]){
@@ -581,21 +582,25 @@ async function renderParallel(cycle) {
   const comparison=element("section","product-analytics pair-comparison");
   const grid = element("div", "parallel-devices");
   const liveBalance=element("section","product-analytics pair-live-balance");
+  let residualBaseline;
   function paintLiveBalance(){
   liveBalance.replaceChildren();
   const balance=system.balance;
-  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами; «Після втрат» віднімає звіт p3_0195 обох Deye з цього ж пакета; цей звіт рахується з тих самих потужностей (АКБ + PV − вихід інвертора), тому пояснює нев’язку, а не перевіряє її.":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
+  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами; звіт p3_0195 рахується з тих самих потужностей (АКБ + PV − вихід інвертора), тому пояснює нев’язку, а не перевіряє її. Статус оцінює відхилення від звичайної нічної нев’язки (власне споживання інверторів).":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
   if(balance.state==="available"){
     const tiles=element("div","weather-stats");
-    const review=model.uiBalanceReview(balance,null,system.losses);
+    const baseline=residualBaseline?.state==="available"?{kw:residualBaseline.baseline_kw}:null;
+    const review=model.uiBalanceReview(balance,null,system.losses,baseline);
     const tilesList=[["PV",system.values.pv_power?.number],["Генератор",system.values.generator_power?.number],["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]];
-    if(review.lossKw!==null)tilesList.push(["Втрати інверторів (звіт Deye)",review.lossKw],["Після втрат",review.afterLossKw]);
+    if(review.lossKw!==null)tilesList.push(["Втрати інверторів (звіт Deye)",review.lossKw]);
+    if(review.baselineKw!==null)tilesList.push(["Звичайна нев’язка (ніч, 7 діб)",review.baselineKw],["Відхилення від звичайної",review.deviationKw]);
     for(const [label,v] of tilesList){
       const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",v==null?"—":model.pretty(v,3)+" кВт"));tiles.appendChild(tile);
     }
     add(liveBalance,tiles,element("p","subtle","Координата пакета: "+time(system.at)+" · Δt "+model.pretty(balance.span_seconds,3)+" с"));
   }
   }
+  if(system.balance?.state==="available")Promise.resolve().then(()=>api("/energy/balance?method=night-baseline-v1")).then(value=>{residualBaseline=value;if(current(cycle)&&liveBalance.isConnected)paintLiveBalance();},()=>{});
   paintLiveBalance();
   add(main,strip,liveBalance,evidence,grid,comparison);
   renderEnergyBalance(cycle,main,devices);
@@ -613,7 +618,7 @@ async function renderParallel(cycle) {
     card.appendChild(element("p", "parallel-device-model",
       device.model || "SUN-20K-SG05LP3-EU-SM2"));
     const metrics = element("div", "parallel-metric-list");
-    const fieldsToShow = [["pv_power","Генерація PV"],["output_power","AC-потужність"],["inverter_temperature","Температура"]];
+    const fieldsToShow = [["pv_power","Генерація PV"],["output_power","Вихід AC (− споживання)"],["inverter_temperature","Температура"]];
     const commonStamp=element("p","subtle");
     card.appendChild(commonStamp);
     function paintDevice(next){

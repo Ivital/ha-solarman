@@ -377,7 +377,8 @@ assert.equal(M.telemetryState(M.snapshot({devices:[],status:{collector_active:fa
 assert.equal(M.formatNumber("2.874",3),"2,874");
 assert.equal(M.formatNumber(" ",3),"—");
 assert.equal(M.pairedMetricText({valid:true,number:2.874,unit:"кВт"}),"2,874 кВт");
-assert.equal(M.displayTime("2026-12-10T10:00:00.123456Z").endsWith(".123456"),true);
+assert.equal(M.displayTime("2026-12-10T10:00:00.123456Z").endsWith(".123456"),false);
+assert.ok(/12:00:00$/.test(M.displayTime("2026-12-10T10:00:00.123456Z")));
 const freshnessClock=Date.parse("2026-12-10T10:02:00Z");
 const f1=M.readingFreshness({valid:true,number:0,sample_times_utc:["2026-12-10T10:00:00Z","2026-12-10T10:01:59Z"]},freshnessClock);
 assert.equal(f1.state,"fresh");assert.equal(f1.oldest_seconds,120);
@@ -401,13 +402,29 @@ assert.equal(M.uiBalanceReview({state:"available",residual:-.03,incoming:0}).pct
 {
   const lossy=M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:.214});
   assert.equal(lossy.severity,"danger");
-  assert.equal(lossy.afterLossKw,0);
+  assert.equal(lossy.lossKw,.214);
+  assert.equal(lossy.afterLossKw,undefined);
   assert.equal(M.uiBalanceReview({state:"available",residual:.03,incoming:2.2},null,{kw:.03}).severity,"normal");
   assert.equal(M.uiBalanceReview({state:"available",residual:.08,incoming:2.2},null,{kw:.08}).severity,"warning");
   assert.ok(Math.abs(lossy.pct-100*.214/2.2)<1e-9);
   assert.equal(M.uiBalanceReview({state:"available",residual:.214,incoming:2.2}).severity,"danger");
   assert.equal(M.uiBalanceReview({state:"available",residual:.214,incoming:2.2},null,{kw:-1}).lossKw,null);
   assert.equal(M.uiBalanceReview({state:"available",residual:.6,incoming:2.2},null,{kw:.2}).severity,"danger");
+}
+// The status is judged on the deviation from the usual night residual (own
+// supply of both inverters) once a history baseline exists.
+{
+  const normal=M.uiBalanceReview({state:"available",residual:.37,incoming:3.4},null,null,{kw:.36});
+  assert.equal(normal.severity,"normal");
+  assert.equal(normal.baselineKw,.36);
+  assert.ok(Math.abs(normal.deviationKw-.01)<1e-9);
+  assert.ok(Math.abs(normal.pct-100*.37/3.4)<1e-9);
+  assert.equal(M.uiBalanceReview({state:"available",residual:.37,incoming:3.4}).severity,"danger");
+  assert.equal(M.uiBalanceReview({state:"available",residual:.48,incoming:3.4},null,null,{kw:.36}).severity,"warning");
+  assert.equal(M.uiBalanceReview({state:"available",residual:.9,incoming:3.4},null,null,{kw:.36}).severity,"danger");
+  assert.equal(M.uiBalanceReview({state:"available",residual:.02,incoming:3.4},null,null,{kw:.36}).severity,"danger");
+  assert.equal(M.uiBalanceReview({state:"available",residual:.37,incoming:3.4},null,null,{kw:-1}).baselineKw,null);
+  assert.equal(M.uiBalanceReview({state:"available",residual:.37,incoming:3.4},null,null,null).deviationKw,null);
 }
 // Battery estimate: manual values win; otherwise the configured passport.
 {
@@ -450,3 +467,13 @@ assert.equal(M.overviewModulePreferences({order:"weather-first"}).order,"weather
  assert.equal(M.uiForecastDays(weather,now,null).days[0].total,null);
 }
 console.log("RAKURS_APPROVED_OVERVIEW_UI_CONTRACT=PASS");
+// CT MASTER that sees only part of the grid supply is flagged as suspect.
+{
+  const M2=M;
+  const report=(ct,sum)=>({scenarios:{master_external_ct:{totals:{grid:{positive_kwh:ct}}},native_branch_sum:{totals:{grid:{positive_kwh:sum}}}}});
+  assert.equal(M2.siteRollupCtCheck(report(29.68,55.91)).state,"suspect");
+  assert.equal(M2.siteRollupCtCheck(report(54,55.91)).state,"consistent");
+  assert.equal(M2.siteRollupCtCheck(report(null,55.91)).state,"unknown");
+  assert.equal(M2.siteRollupCtCheck(report(0,.2)).state,"unknown");
+  console.log("RAKURS_CT_MASTER_COVERAGE_CHECK=PASS");
+}

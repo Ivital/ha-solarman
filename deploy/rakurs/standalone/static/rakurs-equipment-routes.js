@@ -15,7 +15,7 @@
     bms_max_discharge_current:["bms","Ліміт BMS: максимальний струм розряджання","А"],
     bms_temperature:["bms","Температура BMS","°C"],
     grid_status:["grid","Стан Grid · біт звіту",""],
-    grid_power_factor:["grid","Коефіцієнт потужності · локальний звіт","%"],
+    grid_power_factor:["grid","Коефіцієнт потужності (cos φ) · локальний звіт","%"],
     generator_power:["generator","Потужність генератора","кВт"],
     ...Object.fromEntries([1,2,3].flatMap(n=>[["generator_l"+n+"_voltage",["generator","Напруга генератора L"+n,"В"]],["generator_l"+n+"_power",["generator","Потужність генератора L"+n,"кВт"]]])),
     generator_status:["generator","Біт стану генератора","біт"],
@@ -420,9 +420,12 @@
     const live=currentBatteryReport(values,now);
     return [["soc","battery_soc","bms_soc","%"],["voltage","battery_voltage","bms_voltage","В"],["temperature","battery_temperature","bms_temperature","°C"]].map(([key,a,b,unit])=>{
       const x=live[a],y=live[b];
-      const aligned=!!x&&!!y&&stampOrder(x.observed_at_utc)===stampOrder(y.observed_at_utc);
+      // Inverter and BMS registers come from different Modbus frames of one
+      // poll, 1–2 s apart; up to 5 s they describe the same moment.
+      const dt=x&&y?Math.abs(Date.parse(x.observed_at_utc)-Date.parse(y.observed_at_utc))/1000:null;
+      const aligned=dt!==null&&Number.isFinite(dt)&&dt<=5;
       return {key,unit,state:!x||!y?"missing":aligned?"aligned":"different_time",inverter:x?.value_decimal??null,bms:y?.value_decimal??null,
-        inverter_at:x?.observed_at_utc??null,bms_at:y?.observed_at_utc??null,delta:aligned?Number(y.value_decimal)-Number(x.value_decimal):null};
+        inverter_at:x?.observed_at_utc??null,bms_at:y?.observed_at_utc??null,delta:aligned?Number(y.value_decimal)-Number(x.value_decimal):null,dt_seconds:dt};
     });
   }
   function cellMillivolts(record){
@@ -1773,7 +1776,7 @@ function renderPoaScenario(cycle,host=main,profile=null,archiveDay=()=>sharedDay
   const period=settingsField(tools,"Період","month","select",[["day","Доба"],["month","Місяць"],["year","Рік"]]);
   const date=settingsField(tools,"Дата",archiveDay(),"date");date.min="2025-01-01";
   const controls={};
-  for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","51",0,180,1],["azimuth1","Deye 1 · азимут, °","198",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","95",0,180,1],["azimuth2","Deye 2 · азимут, °","108",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01],["beam_transmission1","PV1 · пропускання прямого, 0–1","1",0,1,.01],["diffuse_transmission1","PV1 · пропускання розсіяного, 0–1","1",0,1,.01],["beam_transmission2","PV2 · пропускання прямого, 0–1","1",0,1,.01],["diffuse_transmission2","PV2 · пропускання розсіяного, 0–1","1",0,1,.01]]){
+  for(const [key,label,value,min,max,step] of [["tilt1","Deye 1 · нахил, °","51",0,180,1],["azimuth1","Deye 1 · азимут, °","198",0,360,1],["kwp1","Deye 1 · DC кВтп","",.01,1000,.01],["pr1","Deye 1 · PR","0.8",.1,1,.01],["tilt2","Deye 2 · нахил, °","85",0,180,1],["azimuth2","Deye 2 · азимут, °","108",0,360,1],["kwp2","Deye 2 · DC кВтп","",.01,1000,.01],["pr2","Deye 2 · PR","0.8",.1,1,.01],["albedo","Альбедо","0.2",0,1,.01],["beam_transmission1","PV1 · пропускання прямого, 0–1","1",0,1,.01],["diffuse_transmission1","PV1 · пропускання розсіяного, 0–1","1",0,1,.01],["beam_transmission2","PV2 · пропускання прямого, 0–1","1",0,1,.01],["diffuse_transmission2","PV2 · пропускання розсіяного, 0–1","1",0,1,.01]]){
     const estimate=key.startsWith("kwp")&&profile?.scenario?.state==="estimated"?profile.scenario.arrays.find(a=>a.slot===Number(key.slice(3))):null;
     const preset=profile?.parameters?.[key]??estimate?.kwp;
     const field=settingsField(tools,geometry?label.replace(/Deye ([12])/g,"Масив $1"):label,profile?.parameters&&key in profile.parameters?String(preset??""):value,"number");field.min=String(min);field.max=String(max);field.step=String(step);controls[key]=field;
@@ -3132,7 +3135,7 @@ function renderBatteryPeriodRollup(host,data){
     host.appendChild(createEmpty("Підсумки недоступні","Не вдалося прочитати сумісний Rollup."));return;
   }
   const stats=element("div","weather-stats");
-  for(const [key,label,v,unit] of [["charge","Заряд",net.net_charge_kwh,"кВт·год"],["discharge","Розряд",net.net_discharge_kwh,"кВт·год"],["turnover","Нетто-оборот",net.net_throughput_kwh,"кВт·год"],["gross","Валовий оборот за потужністю",net.gross_branch_throughput_kwh,"кВт·год"],["cycles","Еквівалент циклів за заданою ємністю",net.equivalent_cycles_estimate,""],["coverage","Покриття",net.coverage_pct,"%"]]){
+  for(const [key,label,v,unit] of [["charge","Заряд",net.net_charge_kwh,"кВт·год"],["discharge","Розряд",net.net_discharge_kwh,"кВт·год"],["turnover","Оборот за лічильниками (заряд + розряд)",net.net_throughput_kwh,"кВт·год"],["gross","Валовий оборот за потужністю",net.gross_branch_throughput_kwh,"кВт·год"],["cycles","Еквівалент циклів за заданою ємністю",net.equivalent_cycles_estimate,""],["coverage","Покриття",net.coverage_pct,"%"]]){
     const tile=element("div","weather-stat");tile.dataset.periodMetric=key;add(tile,element("small","",label),element("strong","",fmt(v)+(v==null||!unit?"":" "+unit)));stats.appendChild(tile);
   }
   add(host,stats,element("p","subtle","Збережені добові підсумки: "+net.available_days+" із "+net.elapsed_days+" діб; без підсумку "+net.missing_days+" діб. Відставання від межі звіту: "+(net.cutoff_lag_seconds==null?"—":fmt(Number(net.cutoff_lag_seconds)/60,1)+" хв")+"."),
@@ -3289,7 +3292,7 @@ function renderBatteryAnalytics(cycle,host,devices,passport,context){
         }
         add(out,element("h3","","Режими роботи АКБ за лічильниками"),activity,element("p","subtle","Кількість інтервалів, не час роботи. Заряд і розряд у межах одного вікна не означають одночасні потоки. Середня потужність за всіма узгодженими вікнами, включно з нульовими. Виключено: відсутні/некоректні "+o.excluded.missing_or_invalid+", неузгоджені "+o.excluded.unaligned+"."));
       }
-      const labels={battery_soc:["SOC","%"],battery_soh:["SOH · BMS","%"],battery_temperature:["Температура","°C"],battery_power:["Потужність","кВт"],battery_voltage:["Напруга","В"],battery_current:["Струм","А"]};
+      const labels={battery_soc:["SOC","%"],battery_soh:["SOH · BMS","%"],battery_temperature:["Температура","°C"],battery_power:["Потужність (+ розряд / − заряд)","кВт"],battery_voltage:["Напруга","В"],battery_current:["Струм","А"]};
       const stats=element("div","weather-table-scroll"),table=element("table",""),head=element("thead",""),tr=element("tr",""),rows=element("tbody","");
       for(const h of ["Показник","Мін.","Середнє","Макс.","Коректні / усі записи"])tr.appendChild(element("th","",h));head.appendChild(tr);
       for(const [k,[label,unit]] of Object.entries(labels)){const r=s.statistics[k]||{samples:0,valid_samples:0},row=element("tr","");for(const v of [label+" · "+unit,fmt(r.min),fmt(r.mean),fmt(r.max),r.valid_samples+" / "+r.samples])row.appendChild(element("td","",v));rows.appendChild(row);}
@@ -3355,8 +3358,8 @@ function renderTouSettings(cycle,host,reserveField){
       }));
       panel.className+=" battery-setting-pairs";
       add(out,element("h3","","Налаштування та звіти · вік на час запиту"),panel,
-        element("p","subtle","102 — налаштування, 592 — уточнена ємність за звітом інвертора. Їх співвідношення не визначає SOH. Показники двох Deye не додаються. Час записів може відрізнятися."));
-      add(out,element("h3","","Звіти BMS · Deye №1"),table(["Параметр","Значення · вік"],[[113,"Напруга заряду"],[114,"Напруга розряду"],[115,"Charging Current"],[116,"Discharging Current"],[117,"SOC"],[118,"Напруга"],[119,"Струм (звіт)"],[120,"Max Charging Current"],[121,"Max Discharging Current"]].map(([n,l])=>[l,label(get(1,n,true))])));
+        element("p","subtle","102 — ємність банку, задана в інверторі (при номінальних 51,2 В 600 А·год відповідають 30,72 кВт·год); 592 — уточнена ємність за звітом BMS. Різниця між ними не визначає SOH і не доводить помилку налаштування. Показники двох Deye не додаються. Час записів може відрізнятися."));
+      add(out,element("h3","","Звіти BMS · Deye №1"),table(["Параметр","Значення · вік"],[[113,"Напруга заряду"],[114,"Напруга розряду"],[115,"Ліміт струму заряду (задає BMS)"],[116,"Ліміт струму розряду (задає BMS)"],[117,"SOC"],[118,"Напруга"],[119,"Струм (звіт)"],[120,"Макс. струм заряду (BMS)"],[121,"Макс. струм розряду (BMS)"]].map(([n,l])=>[l,label(get(1,n,true))])));
       out.appendChild(element("p","subtle","Значення струмів BMS є звітами регістрів. Не підсумовуються та не використовуються як перевірені фізичні ліміти."));
       add(out,element("h3","","Коди BMS · останній запис Deye №1"),
         table(["Регістр","Слово й позиції бітів від 0"],[["Alarm · 220",batteryCode(get(1,122,true))],["Fault · 221",batteryCode(get(1,123,true))]]),
@@ -3706,7 +3709,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
       const label=({soc:"SOC",voltage:"Напруга",temperature:"Температура"})[r.key];
       const fmt=v=>v==null?"—":pretty(Number(v),3)+" "+r.unit;
       const row=element("div","product-phase-row");row.dataset.comparison=r.key;row.dataset.state=r.state;
-      add(row,element("span","",label+" · Deye №1 "+fmt(r.inverter)+" · BMS "+fmt(r.bms)),element("strong","",r.state==="aligned"?"Δ BMS − Deye: "+fmt(r.delta):r.state==="different_time"?"Різні часові мітки":"Немає актуальної пари"));
+      add(row,element("span","",label+" · Deye №1 "+fmt(r.inverter)+" · BMS "+fmt(r.bms)),element("strong","",r.state==="aligned"?"Δ BMS − Deye: "+fmt(r.delta)+(r.dt_seconds>0?" · Δt "+pretty(r.dt_seconds,1)+" с":""):r.state==="different_time"?"Різні часові мітки · Δt "+pretty(r.dt_seconds,1)+" с":"Немає актуальної пари"));
       if(r.inverter_at||r.bms_at)row.appendChild(element("small","subtle","Deye: "+(r.inverter_at?time(r.inverter_at):"—")+" · BMS: "+(r.bms_at?time(r.bms_at):"—")));
       comparison.appendChild(row);
     }
@@ -3896,9 +3899,9 @@ function renderInverterLossesPanel(host,initialData,slot){
       add(card,element("small","",label),element("strong","",val),element("small","subtle",note));
       grid.appendChild(card);
     };
-    addCard("p3_0195","Втрати потужності · p3_0195",
+    addCard("p3_0195","Розрахункові втрати · p3_0195",
       L.p3_0195?.state==="available"?pretty(Number(L.p3_0195.value),1)+" Вт":"—",
-      L.p3_0195?.state==="available"?"Декодер (Bat + PV1..4 − вихід AC)"+(L.p3_0195.observed_at_utc?" · "+time(L.p3_0195.observed_at_utc):""):"Немає запису");
+      L.p3_0195?.state==="available"?"Розрахунок: АКБ + PV − вихід інвертора"+(L.p3_0195.observed_at_utc?" · "+time(L.p3_0195.observed_at_utc):""):"Немає запису");
     addCard("p3_0142","Добові втрати · p3_0142",
       L.p3_0142?.state==="available"?pretty(Number(L.p3_0142.value),2)+" кВт·год":"—",
       L.p3_0142?.state==="available"?(L.p3_0142.source==="total_counter_delta_from_midnight"?"Приріст балансу загальних лічильників від 00:00":"Декодер (баланс доби 514–536)")+(L.p3_0142.observed_at_utc?" · "+time(L.p3_0142.observed_at_utc):""):"Немає запису");
@@ -3912,7 +3915,7 @@ function renderInverterLossesPanel(host,initialData,slot){
       addCard("p3_0143","Сумарні втрати · p3_0143","—","Неповний набір лічильників");
     }
     box.replaceChildren(element("h2","","Втрати інвертора · Deye №"+slot),grid,
-      element("p","subtle","p3_0195 — підтверджений фізичний запис декодера; добові втрати — приріст (PV + імпорт + розряд + генератор) − (навантаження + експорт + заряд) загальних лічильників від 00:00, бо добові регістри Deye №2 скидаються; p3_0143 обчислено на рівні читання (нуль старту й генератор не підтверджені)."));
+      element("p","subtle","p3_0195 — розрахункові втрати (АКБ + PV − вихід інвертора), не окремий вимір; добові втрати — приріст (PV + імпорт + розряд + генератор) − (навантаження + експорт + заряд) загальних лічильників від 00:00, бо добові регістри Deye №2 скидаються; p3_0143 обчислено на рівні читання (нуль старту й генератор не підтверджені)."));
     box.hidden=false;
   }
   paint(initialData);
@@ -4254,6 +4257,7 @@ async function renderGroup(groups, title, cycle) {
     mode.setAttribute("aria-label",inverter?"Режим каталогу інвертора":"Режим каталогу АКБ");
     for(const [v,label] of [["all","Інженерний · усі параметри"],["operational","Експлуатаційний · актуальні"]]){const o=element("option","",label);o.value=v;mode.appendChild(o);}controls.appendChild(mode);}
   controls.appendChild(count);
+  if(inverter||groups.includes("output"))controls.appendChild(element("p","subtle inverter-sign-note","Вихід AC зі знаком «−» означає, що інвертор бере енергію з мережі на власні потреби й заряд АКБ (уночі це звично). Струми фаз включають реактивну складову, тому не дорівнюють P/U."));
 
 
   const preferred={pv:["pv_power","pv_energy_today"],battery:["battery_soc","battery_power","battery_voltage","battery_current"],grid:["grid_power","grid_voltage","grid_frequency","grid_power_factor"],load:["load_power","load_energy_today","load_frequency","load_energy_total"],inverter:["inverter_temperature","output_power","output_frequency","inverter_power_rated"]};
@@ -4301,14 +4305,18 @@ async function renderGroup(groups, title, cycle) {
     if(record?.gen_counter_sum)return {short:"№1 "+shortTime(record.sample_times_utc[0])+" · №2 "+shortTime(record.sample_times_utc[1]),full:record.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ")};
     return record?.observed_at_utc?{short:shortTime(record.observed_at_utc),full:time(record.observed_at_utc)}:null;
   }
+  // The first load can arrive before any complete pair exists; that is a
+  // wait, not a missing pair. Once a pair was seen, a gap is reported as such.
+  const seenPairedHighlight=new Set();
   function paintHighlight(metric,tile,record){
+    if(pairedHighlight(metric.key)&&record?.value_decimal!=null)seenPairedHighlight.add(metric.key);
     const value=record?.value_decimal,valid=value!=null&&value!==""&&typeof value!=="boolean"&&Number.isFinite(Number(value));
     const observed=record?.observed_at_utc,stamp=Date.parse(observed);
     const freshness=equipmentFreshness(record);
     const stale=freshness==="stale";
     tile.replaceChildren();tile.dataset.sourcePolicy=equipmentSourcePolicy(metric.key,sharedRoute);tile.dataset.freshness=freshness;
     if(!pairedHighlight(metric.key))tile.title=sourceLabel(metric.key,record);
-    const absent=pairedHighlight(metric.key)?"Немає узгодженого пакета":"Немає запису";
+    const absent=pairedHighlight(metric.key)?(seenPairedHighlight.has(metric.key)?"Немає узгодженого пакета":"Очікування узгодженого пакета…"):"Немає запису";
     const times=highlightTimes(record)||{short:absent,full:absent},stamp_=element("time","metric-timestamp",times.short);
     stamp_.title=times.full;if(record?.observed_at_utc||record?.coordinate_at_utc)stamp_.dateTime=record.coordinate_at_utc||record.observed_at_utc;
     // With the grid gone Deye reports 0 Hz and PF 0; a number there reads as
@@ -4317,7 +4325,7 @@ async function renderGroup(groups, title, cycle) {
     const gridAbsent=valid&&Number(value)===0&&(metric.key==="grid_frequency"||
       (metric.key==="grid_power_factor"&&Number.isFinite(gridVolts)&&gridVolts<=30));
     add(tile,element("small","",metric.label),
-      element("strong","",gridAbsent?"Мережа відсутня":valid?formatEquipmentValue(value,record.unit)+" "+(record.unit||""):"—"),
+      element("strong","",gridAbsent?"Мережа відсутня":valid&&metric.key==="grid_power_factor"&&record.unit==="%"?"cos φ "+pretty(Math.abs(Number(value))/100,3)+(Number(value)<0?" · знак звіту −":""):valid?formatEquipmentValue(value,record.unit)+" "+(record.unit||""):"—"),
       stamp_,
       qualityBadge(storedQuality(record)+(stale?" · Неактуальний запис":freshness==="excluded"?" · Не підтверджено як актуальне":""),freshness));
   }

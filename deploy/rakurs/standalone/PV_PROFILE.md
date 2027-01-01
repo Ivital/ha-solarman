@@ -14,7 +14,7 @@ confirmed. PR, albedo, NOCT and temperature coefficient are model parameters.
   "version": 1,
   "arrays": [
     {"slot": 1, "tilt": 51, "azimuth": 198, "kwp": null, "ac_limit_kw": null, "performance_ratio": 0.8, "confirmed": []},
-    {"slot": 2, "tilt": 95, "azimuth": 108, "kwp": null, "ac_limit_kw": null, "performance_ratio": 0.8, "confirmed": []}
+    {"slot": 2, "tilt": 85, "azimuth": 108, "kwp": null, "ac_limit_kw": null, "performance_ratio": 0.8, "confirmed": []}
   ],
   "albedo": 0.2,
   "noct_c": 45,

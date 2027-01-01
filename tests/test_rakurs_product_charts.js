@@ -241,7 +241,7 @@ console.log("RAKURS_V166_ABSOLUTE_LINKED_ZOOM=PASS");
  const archive=fs.readFileSync(path.join(dir,"rakurs-archive-routes.js"),"utf8");
  const format=app.slice(app.indexOf("function time(value)"),app.indexOf("function number(value)"));
  const alias=archive.match(/const fullTime=.*?;/)[0];
- const cursor=app.match(/const cursorText=time.*?;/)[0];
+ const cursor=app.match(/const cursorText=exactTime.*?;/)[0];
  for(const model of [M,undefined]){
   for(const fraction of ["717512","000001","000000"]){
    const exactStamp="2026-12-14T21:46:27."+fraction+"Z";

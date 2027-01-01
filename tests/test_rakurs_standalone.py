@@ -1212,8 +1212,10 @@ class StandaloneMySqlTests(unittest.TestCase):
             self.assertIn("PARTITION BY device_id,sid ORDER BY t",rendered)
             self.assertIn("prev_us>=bucket*3600000000 AND prev>v",rendered)
             self.assertIn("THEN us-prev_us END",rendered)
-            self.assertIn("us>0 AND MOD(us,3600000000)=0",rendered)
-            self.assertEqual(args,(lo,7,lo,hi,"pv_energy_total",lo,8,lo,hi,"pv_energy_total",25*3600000000))
+            # Scheduled boundary reads within 30 s after the hour close it too.
+            self.assertIn("us>=3600000000 AND MOD(us,3600000000)<30000000",rendered)
+            ext=hi+module.timedelta(microseconds=29999999)
+            self.assertEqual(args,(lo,7,lo,ext,"pv_energy_total",lo,8,lo,ext,"pv_energy_total",25*3600000000))
             read.reset_mock()
             devices=[{"id":7},{"id":8}]
             module.analytics_sample_rows(devices,["pv_power"],lo,hi,v74=True)
@@ -1437,7 +1439,7 @@ class StandaloneMySqlTests(unittest.TestCase):
         from datetime import date,timedelta
         selected=datetime(2026,10,26)
         buckets=module.profile_bounds(selected,"day")
-        def query(device,keys,chunk):
+        def query(device,keys,chunk,tolerance=None):
             self.assertEqual(device,1)
             self.assertEqual(keys,["load_energy_total"])
             self.assertLessEqual(len(chunk),169)

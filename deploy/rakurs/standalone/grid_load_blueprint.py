@@ -319,8 +319,17 @@ def energy_balance():
         LOGGER, balance_report, bounded_counter_profile, bounded_site_counter_balance,
         build_energy_profile, energy_profile_request, materialized_daily_report, serialize,
     )
-    day,period=energy_profile_request()
     method=request.args.get("method")
+    if method=="night-baseline-v1":
+        from datetime import datetime
+        from .app import night_residual_baseline
+        try:
+            return jsonify(serialize(night_residual_baseline(datetime.now(ZoneInfo("Europe/Kyiv")).date())))
+        except (TimeoutError,pymysql.MySQLError,ValueError):
+            LOGGER.warning("Night residual baseline unavailable")
+            return jsonify({"state":"unavailable","method":"night_residual_median_v1","baseline_kw":None,
+                            "reason":"archive_read_or_budget_unavailable"})
+    day,period=energy_profile_request()
     if method=="site-counter-v1":
         try:
             return jsonify(serialize(bounded_site_counter_balance(day,period)))

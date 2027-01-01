@@ -78,6 +78,11 @@ def index():
         })
     return render_template("index.html", initial_cards=cards)
 
+DEYE_LABEL_FIXES = {
+    "bms_charge_current": "BMS — ліміт струму заряду (задає BMS)",
+    "bms_discharge_current": "BMS — ліміт струму розряду (задає BMS)",
+}
+
 def deye_snapshot():
     from .app import (
         DEYE_SUMMARY, _display_decimal, current_selected_signal_rows, rows,
@@ -98,10 +103,19 @@ def deye_snapshot():
     } for key, label in DEYE_SUMMARY]
     for item in result:
         item["display_value"] = _display_decimal(item["value_decimal"])
+        # Registers 218/219 are the limits the BMS sets, not measured currents.
+        if item["signal_key"] in DEYE_LABEL_FIXES:
+            item["label_uk"] = DEYE_LABEL_FIXES[item["signal_key"]]
+    stamp = result[0]["observed_at_utc"] if result else None
+    # No device argument means slot 1 (see selected_overview_device_id).
+    slot = 1
+    if request.args.get("device", "").strip():
+        from .app import parallel_registered_devices
+        slot = next((d.get("slot_no") for d in parallel_registered_devices() if d["id"] == device_id), None)
     return render_template(
-        "deye_server.html", section="overview", title="Огляд Deye",
+        "deye_server.html", section="overview", title=f"Огляд Deye №{slot}" if slot else "Огляд Deye",
         summary=summary, fields=result, count=len(result),
-        timestamp=result[0]["observed_at_utc"] if result else None,
+        timestamp=stamp.strftime("%d.%m.%Y %H:%M:%S") if hasattr(stamp, "strftime") else stamp,
     )
 
 def deye_modbus_snapshot():

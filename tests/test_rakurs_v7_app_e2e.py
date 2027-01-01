@@ -881,6 +881,9 @@ class Handler(BaseHTTPRequestHandler):
                     "matched_pairs":1,"slot1_samples":2,"slot2_samples":2,"unmatched_slot1":1,"unmatched_slot2":1,
                     "max_skew_seconds":1,"allowed_skew_seconds":30 if k=="inverter_temperature" else 2}
                     for k in ("pv_power","output_power","inverter_temperature","pv1_power","pv2_power")}})
+        elif path == "/api/v1/energy/balance" and args.get("method")==["night-baseline-v1"]:
+            self.reply({"method":"night-baseline-v1","state":"insufficient_history","baseline_kw":None,
+                "days":[],"physical_loss_verified":False})
         elif path == "/api/v1/energy/balance":
             assert args.get("method")==["branch-calendar-v1"],args
             self.reply({"counter_scope":"branch_gross_sum","period":args.get("period",["day"])[0],"date":args.get("date",["2026-11-25"])[0],"consumption":{"mean_load_kw":5,"peak_interval_load":{"average_kw":5,"first_at":"2025-01-01T00:00:00Z","last_at":"2025-01-01T01:00:00Z"},"net_grid_import_kwh":1,"pv_to_load_energy_ratio_pct":140},"summary":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2,"matched_buckets":1,"expected_buckets":24,"full_buckets":1,"exact_intervals":0,"estimated_intervals":1,"matched_seconds":3600,"expected_seconds":86400,"coverage_pct":4.1667,"channels":{"pv1":3,"pv2":4,"load_energy_total":5,"grid_import_total":2,"grid_export_total":1,"battery_charge_total":3,"battery_discharge_total":2}},"shared_comparison":{"load_energy_total":{"equal":0,"different":1,"unavailable":23}},"buckets":[{"local_key":"02:00+0200","state":"full","balance":{"incoming_kwh":11,"outgoing_kwh":9,"residual_kwh":2}}]})
@@ -3925,7 +3928,7 @@ def run():
                             assert "на межі години виключено: 1" in anomalies.inner_text()
                             anomalies.get_by_label("Категорія аномалій").select_option("all")
                             anomalies.screenshot(path=str(OUT/f"anomalies-{width}-{theme}.png"))
-                            assert page.locator(".parallel-reading").filter(has_text="AC-потужність").count()==2
+                            assert page.locator(".parallel-reading").filter(has_text="Вихід AC").count()==2
                             panel=page.locator(".pair-comparison")
                             assert panel.get_by_label("Період порівняння інверторів").input_value()=="latest"
                             assert page.locator(".equipment-open-inverter").count()==2
