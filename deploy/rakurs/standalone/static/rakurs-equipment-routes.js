@@ -2874,12 +2874,20 @@ async function renderBatteryHistory(host,cycle,devices,liveReports={}){
   const anchor=stamps.length?Math.max(...stamps):Date.now();
   const header=element("div","battery-history-head"),latest=element("div",""),tools=element("div","battery-history-tools");
   latest.appendChild(element("h2","","Спільна АКБ"));
+  let stampSource=null;
   for(const [key,unit] of [["battery_soc","%"],["battery_power","кВт"]]){
     const r=liveReports[key];
     if(r?.value_decimal==null){latest.appendChild(element("small","subtle",(key==="battery_power"?"Потужність АКБ":"SOC MASTER")+" — немає узгодженого пакета"));continue;}
     const v=Number(r.value_decimal),label=key==="battery_power"?"Сума звітів АКБ ":"";
     latest.appendChild(element("strong","battery-latest",label+pretty(r.report_only?v:Math.abs(v),3)+" "+unit));
-    latest.appendChild(element("small","subtle","Координата пакета: "+time(r.coordinate_at_utc)+" · "+r.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ")));
+    stampSource=stampSource||r;
+  }
+  // One coordinate line for the packet, to the second; exact stamps on hover.
+  if(stampSource){
+    const seconds=t=>String(time(t)).replace(/(\d{2}:\d{2}:\d{2})\.\d{1,6}/,"$1");
+    const line=element("small","subtle","Пакет: "+seconds(stampSource.coordinate_at_utc)+" · "+stampSource.sample_times_utc.map((t,i)=>"№"+(i+1)+" "+seconds(t).split(" ").pop()).join(" · "));
+    line.title="Координата пакета: "+time(stampSource.coordinate_at_utc)+" · "+stampSource.sample_times_utc.map((t,i)=>"Deye №"+(i+1)+": "+time(t)).join(" · ");
+    latest.appendChild(line);
   }
   const day=settingsField(tools,"Доба за Києвом",sharedDay(anchor),"date");
   const peak=element("button","rv7-range","Найбільший розкид за добу");peak.type="button";
@@ -2963,6 +2971,9 @@ function batteryPassportInput(host,input,passport,eventName="change"){
   const note=element("p","subtle",p.manufacturer+" "+p.model+" · "+p.module_count+" модулів за фото · "+pretty(p.nominal_kwh,2)+" кВт·год номінально. Паспортна оцінка на шкалі SOC 0–100%; резерв задається окремо. Поточні ліміти — за доступними показниками BMS.");
   const use=element("button","rv7-range","Використати номінальну ємність");use.type="button";
   use.onclick=()=>{input.value=String(p.nominal_kwh);input.dispatchEvent(new Event(eventName,{bubbles:true}));};
+  // An empty field takes the passport value without saving it as a manual
+  // entry, so cycles and plans are not blank in a new browser.
+  if(String(input.value).trim()===""){input.value=String(p.nominal_kwh);input.dataset.passportDefault="1";}
   add(host,note,use);
 }
 // One set of inputs per open battery page. Do not share a scenario's initial
@@ -4300,8 +4311,13 @@ async function renderGroup(groups, title, cycle) {
     const absent=pairedHighlight(metric.key)?"Немає узгодженого пакета":"Немає запису";
     const times=highlightTimes(record)||{short:absent,full:absent},stamp_=element("time","metric-timestamp",times.short);
     stamp_.title=times.full;if(record?.observed_at_utc||record?.coordinate_at_utc)stamp_.dateTime=record.coordinate_at_utc||record.observed_at_utc;
+    // With the grid gone Deye reports 0 Hz and PF 0; a number there reads as
+    // a measurement. Voltage at or below 30 V is the site's "no grid" window.
+    const gridVolts=Number(values.grid_voltage?.value_decimal);
+    const gridAbsent=valid&&Number(value)===0&&(metric.key==="grid_frequency"||
+      (metric.key==="grid_power_factor"&&Number.isFinite(gridVolts)&&gridVolts<=30));
     add(tile,element("small","",metric.label),
-      element("strong","",valid?formatEquipmentValue(value,record.unit)+" "+(record.unit||""):"—"),
+      element("strong","",gridAbsent?"Мережа відсутня":valid?formatEquipmentValue(value,record.unit)+" "+(record.unit||""):"—"),
       stamp_,
       qualityBadge(storedQuality(record)+(stale?" · Неактуальний запис":freshness==="excluded"?" · Не підтверджено як актуальне":""),freshness));
   }

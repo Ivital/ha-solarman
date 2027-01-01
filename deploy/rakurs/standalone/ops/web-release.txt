@@ -1,3 +1,16 @@
-base=13e6235b328d0d3b980eb2047bd3c9c252cc3cc8
+base=4400278368f4ecc3de67efda17a96b31ef44c451
+app.py
+core_blueprint.py
+paired_snapshot.py
+static/app-parallel-twin-20261125.js
+static/app-stable-20261124.js
+static/app.js
+static/rakurs-archive-routes.js
+static/rakurs-equipment-routes.js
+static/rakurs-event-routes.js
+static/rakurs-overview.bundle.css
+static/rakurs-register-routes.js
+static/rakurs-system-routes.js
+static/rakurs-v7-model.js
 static/rakurs-v7.js
 templates/index.html

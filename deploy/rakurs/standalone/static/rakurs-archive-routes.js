@@ -145,7 +145,11 @@ async function renderHistory(cycle, archived) {
 
       const head = element("div", "history-table-head");
       head.appendChild(element("h3", "", result.resolution==="extrema"?"Вибрані точки графіка":"Останні вимірювання"));
-      head.appendChild(element("span", "subtle", "До 30 останніх отриманих точок · час Київ · MySQL"));
+      // Extrema resolution keeps the minimum and maximum of each chart
+      // bucket, not every record; say so, or the rows read as a slow poll.
+      head.appendChild(element("span", "subtle", result.resolution==="extrema"
+        ? "Мінімуми й максимуми інтервалів графіка, до 30 останніх · не всі записи архіву · час Київ"
+        : "До 30 останніх отриманих точок · час Київ · MySQL"));
       tableArea.appendChild(head);
       const wrapper = element("div", "table-wrap");
       const table = element("table", "data-table");

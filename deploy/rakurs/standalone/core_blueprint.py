@@ -80,11 +80,16 @@ def index():
 
 def deye_snapshot():
     from .app import (
-        DEYE_SUMMARY, _display_decimal, current_selected_signal_rows,
+        DEYE_SUMMARY, _display_decimal, current_selected_signal_rows, rows,
         selected_overview_device_id,
     )
     device_id = selected_overview_device_id()
-    result = current_selected_signal_rows(device_id)
+    # The unscoped form runs one correlated subquery over every signal and
+    # exceeds the 6 s read timeout on the production archive. Pass the
+    # catalog keys explicitly, as the web API does, so each signal is one
+    # primary-key lookup.
+    keys = tuple(r["signal_key"] for r in rows("SELECT signal_key FROM rakurs_signals ORDER BY id"))
+    result = current_selected_signal_rows(device_id, keys)
     lookup = {item["signal_key"]: item for item in result}
     summary = [{
         "label": label,

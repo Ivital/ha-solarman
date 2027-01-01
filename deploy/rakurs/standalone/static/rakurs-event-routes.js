@@ -366,7 +366,7 @@ function renderAlertCenter(cycle){
         }
       }
       const phase={normal:"Норма",pending:"Очікування затримки",active:"Активний епізод",unknown:"Немає даних"};
-      for(const r of data.rules||[]){const row=element("div","product-energy-row");add(row,element("span","",r.label),element("strong","",recent?(phase[r.phase]||"Невідомо"):"Стан застарів"));if(r.start)row.appendChild(element("small","subtle","Початок: "+time(r.start)));body.appendChild(row);}
+      for(const r of data.rules||[]){const row=element("div","product-energy-row");add(row,element("span","",r.label),element("strong","",recent?(phase[r.phase]||"Невідомо"):"Стан застарів"));if(r.start)row.appendChild(element("small","subtle","Початок: "+time(r.start)));const why=telemetryReason(r,data.telemetry_quality);if(recent&&why)row.appendChild(element("small","subtle",why));body.appendChild(row);}
       if(recent)renderTelemetryGroups(body,data.telemetry_quality);
       const events=element("details","");events.appendChild(element("summary","","Останні переходи стану"));
       const status={active:"Виникнення",recovered:"Відновлення",unknown:"Перервано — стан невідомий"};
@@ -461,11 +461,15 @@ async function renderEvents(cycle) {
       const info = element("div", "event-description");
       const transport=/^MODBUS_(TIMEOUT|ERROR|EXCEPTION)$/.test(record.event_code);
       const caption=transport?"Обмін Modbus · ":"";
-      add(info, element("strong", "", caption+(record.message || record.event_code || "Подія")),
+      const decoded=record.event_code==="REGISTER_STATE_CHANGED"?relayChange(record.message):null;
+      const headline=element("strong", "", caption+(decoded||record.message || record.event_code || "Подія"));
+      if(decoded)headline.title=record.message;
+      add(info, headline,
         element("small", "", (record.event_code || "Без коду") +
-          " · " + displayDeviceKey(record.device_key)));
+          " · " + displayDeviceKey(record.device_key)+(decoded?" · "+String(record.message).split(";")[0]:"")));
       const stamp = element("div", "event-stamp");
-      add(stamp, element("span", "event-severity", level),
+      const levelWord=/^(error|critical|alarm)$/.test(level)?"аварія":/^(warning|warn)$/.test(level)?"попередження":level==="info"?"інформація":level;
+      add(stamp, element("span", "event-severity", levelWord),
         element("time", "", time(record.observed_at_utc)));
       add(row, marker, info, stamp);
       if(transport){
@@ -483,7 +487,9 @@ async function renderEvents(cycle) {
   find.onclick=reset;search.addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();reset();}});search.addEventListener("search",reset);
   previous.addEventListener("click",()=>{if(pageIndex>0){pageIndex--;loadEvents();}});
   next.addEventListener("click",()=>{if(nextCursor){cursors=cursors.slice(0,pageIndex+1);cursors.push(nextCursor);pageIndex++;loadEvents();}});
-  const responses=await Promise.allSettled([loadEvents(),api("/batches"),fetchRegisteredProfile()]);
+  // File imports (CSV/JSONL/XLSX) live in their own log; read it too so this
+  // page and «Система» agree. Admin-only: other roles get 403 and see batches.
+  const responses=await Promise.allSettled([loadEvents(),api("/batches"),fetchRegisteredProfile(),api("/jsonl-intake/imports")]);
   if(!current(cycle))return;
   const batches=responses[1];if(responses[2].status==="fulfilled")for(const [i,d] of normalizedTwinDevices(responses[2].value.devices).entries())opt(device,d.device_key,deviceLabel(d,i));
   if (batches.status !== "fulfilled") {
@@ -492,8 +498,19 @@ async function renderEvents(cycle) {
       "Не вдалося прочитати журнал завантажень."));
   } else {
     const items = batches.value.batches || [];
-    batchCard.childNodes[0].textContent = String(items.length);
-    if (!items.length) {
+    const files = responses[3].status==="fulfilled" ? (responses[3].value.batches || []) : [];
+    batchCard.childNodes[0].textContent = String(items.length + files.length);
+    for (const file of files) {
+      const row = element("article", "event-row event-batch");
+      const info = element("div", "event-description");
+      add(info, element("strong", "", "Імпорт файлу · " + file.filename),
+        element("small", "", "Вимірювань: " + file.count));
+      const stamp = element("div", "event-stamp");
+      add(stamp, element("span", "event-severity", "Файл"), element("time", "", time(file.at)));
+      add(row, element("span", "event-mark", "↓"), info, stamp);
+      batchBody.appendChild(row);
+    }
+    if (!items.length && !files.length) {
       batchBody.appendChild(createEmpty("Завантаження не зафіксовані",
         "У журналі імпорту поки немає записів."));
     }
@@ -526,6 +543,33 @@ async function renderEvents(cycle) {
   main.appendChild(note);
 
 }
+    // An open telemetry episode is real while any 15-minute window still has
+    // a gap over its limit (periodic Modbus timeouts keep it open). Show the
+    // worst gap so "active" with fresh data is not read as a stuck monitor.
+    function telemetryReason(rule,quality){
+      const m=/^telemetry_(\d)_(core|gen|counters)_(freshness|cadence)$/.exec(String(rule?.key||""));
+      if(!m||rule.phase!=="active"||!Array.isArray(quality?.series))return null;
+      const items=quality.series.filter(s=>String(s.slot)===m[1]&&s.group===m[2]&&Number.isFinite(Number(s.limit_seconds)));
+      if(m[3]==="freshness"){
+        const bad=items.filter(s=>s.state==="stale"||s.state==="missing");
+        return bad.length?"Без свіжого запису: "+bad.map(s=>s.label).slice(0,3).join(", "):null;
+      }
+      const worst=items.filter(s=>Number(s.window_max_unobserved_seconds)>Number(s.limit_seconds))
+        .sort((a,b)=>b.window_max_unobserved_seconds-a.window_max_unobserved_seconds)[0];
+      return worst?"Найбільша прогалина за 15 хв: "+Math.round(worst.window_max_unobserved_seconds)+" с ("+worst.label+") при межі "+worst.limit_seconds+" с. Епізод закриється, коли у вікні не буде прогалин понад межу.":null;
+    }
+    // Register 552 (Device Relay, reference/deye_p3.yaml): bit 2 is the grid
+    // relay, bit 3 the generator relay. Other registers keep the raw text.
+    function relayChange(message){
+      const m=/^Регістр 552: 0x([0-9A-F]{4}) → 0x([0-9A-F]{4})/.exec(String(message||""));
+      if(!m)return null;
+      const before=parseInt(m[1],16),after=parseInt(m[2],16),parts=[];
+      for(const [bit,name] of [[2,"Мережу"],[3,"Генератор"]]){
+        const was=Boolean(before&(1<<bit)),now=Boolean(after&(1<<bit));
+        if(was!==now)parts.push(name+(now?" підключено":" відключено")+" (реле Deye)");
+      }
+      return parts.length?parts.join(" · "):null;
+    }
     return Object.freeze({renderEvents});
   }
   root.RakursEventRoutes=Object.freeze({create});

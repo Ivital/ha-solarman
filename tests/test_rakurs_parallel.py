@@ -494,7 +494,7 @@ class ParallelApiTests(unittest.TestCase):
             self.assertEqual(m.get_json()["coverage"]["unverified"],1)
             home = self.client.get("/")
             self.assertEqual(home.status_code, 200)
-            self.assertIn(">5.1<", home.get_data(as_text=True))
+            self.assertIn(">5,1<", home.get_data(as_text=True))
             latest_sql, latest_params = next((q,p) for q,p in observed if "AS latest_signal" in q)
             self.assertIn("WHERE mx.device_id=%s AND mx.signal_id=%s", latest_sql)
             self.assertEqual(latest_params, (21,1,"pv_power"))

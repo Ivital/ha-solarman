@@ -107,7 +107,7 @@ function renderSharedRs485Guide(cfg) {
     if(!d)card.appendChild(element("span","","Фізичний інвертор не зареєстрований"));
     else if(name&&name!=="Deye №"+slot&&name!==d.device_key)card.appendChild(element("span","",name));
     card.appendChild(element("span","",
-      "Modbus ID: "+(d?.slave_id??"не вказано")+" · "+(d?.parallel_role==="unverified"?"Паралельну роль не підтверджено":d?.parallel_role||"роль невідома")));
+      "Modbus ID: "+(d?.slave_id??"не вказано")+" · "+(d?.parallel_role==="unverified"?"Роль у паралелі (ведучий/ведений) не задана в налаштуваннях RAKURS":d?.parallel_role||"роль невідома")));
     card.appendChild(element("small","",d?.member_verified && d?.transport_verified &&
       d?.verified_connection ? "Конфігурацію каналу підтверджено" :
       "Канал не введено в експлуатацію"));
@@ -474,8 +474,15 @@ async function renderJsonlReview(cycle){
       const previous=history.querySelector(".jsonl-history");if(previous)previous.remove();
       const list=element("ul","jsonl-history");
       for(const receipt of response.receipts||[]){
-        const item=element("li","",receipt.filename+" · Рядків: "+receipt.rows+" · "+receipt.received_at_utc+" · SHA-256 "+receipt.sha256);
+        const item=element("li","",receipt.filename+" · Рядків: "+receipt.rows+" · "+time(receipt.received_at_utc)+" · SHA-256 "+receipt.sha256);
         item.style.overflowWrap="anywhere";
+        // Synthetic QA uploads stay listed for audit, without restore actions,
+        // so test rows cannot reach the archive by mistake.
+        if(/synthetic|(^|[-_.])qa([-_.]|$)/i.test(String(receipt.filename||""))){
+          item.classList.add("jsonl-test-file");
+          item.appendChild(element("p","subtle","Тестовий файл перевірки · не для відновлення архіву."));
+          list.appendChild(item);continue;
+        }
         if(conditionalReceipt(receipt.sha256)){
           const check=element("button","settings-save","Переглянути умовні вимірювання V1066");
           const output=element("div","");
@@ -512,7 +519,7 @@ async function renderJsonlReview(cycle){
         }
         if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=50000)storedImport(item,receipt);
         if(/^[0-9a-f]{64}$/.test(receipt.sha256)&&receipt.rows<=1000){
-          const check=element("button","settings-save","Звірити сигнали (signal-audit.v1)");
+          const check=element("button","settings-save","Звірити сигнали");check.title="Формат звірки signal-audit.v1";
           check.type="button";const report=element("p","subtle","");report.setAttribute("aria-live","polite");
           add(item,check,report);
           check.addEventListener("click",async()=>{
@@ -628,10 +635,11 @@ async function renderSettings(cycle) {
   const details=element("p","subtle","");
   add(box,status,summary,details);
   const pollFields=element("div","settings-fields");
-  const interval=settingsField(pollFields,"Фоновий інтервал, секунд (15–3600)",cfg.interval_seconds,"number");
+  const interval=settingsField(pollFields,"Інтервал повного фонового циклу, секунд (15–3600)",cfg.interval_seconds,"number");
   const target=settingsField(pollFields,"Разове опитування","", "select",
     [["","Обидва інвертори"],...(cfg.devices||[]).filter(d=>d.member_kind==="physical").map(d=>[String(d.id),d.display_name||d.device_key])]);
   box.appendChild(pollFields);
+  box.appendChild(element("p","subtle","Повний цикл читає всі групи регістрів. Основні потужності та SOC опитує окремий швидкий цикл частіше, тому записи в архіві йдуть щільніше за цей інтервал."));
   const actions=element("div","settings-fields");
   const button=label=>{const b=element("button","settings-save",label);b.type="button";actions.appendChild(b);return b;};
   const startButton=button("Увімкнути автоопитування");startButton.classList.add("settings-save-primary");

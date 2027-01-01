@@ -115,14 +115,20 @@
     if(warn===null||danger===null||floor===null||warn<0||danger<=warn||danger>100||floor<0||floor>240)return {...DEFAULT_UI_BALANCE};
     return {warnPct:warn,dangerPct:danger,floorKw:floor};
   }
-  function uiBalanceReview(balance,settings){
+  // The inverters' own conversion-loss report (p3_0195) explains most of the
+  // positive residual. When it belongs to the same paired batch, the review
+  // thresholds apply to what is left after the losses; the raw residual and
+  // percentage stay available for display.
+  function uiBalanceReview(balance,settings,losses=null){
     const p=uiBalanceSettings(settings);
-    if(balance?.state!=="available")return {severity:"missing",pct:null,settings:p};
+    if(balance?.state!=="available")return {severity:"missing",pct:null,settings:p,lossKw:null,afterLossKw:null,afterLossPct:null};
     const r=NUM(balance.residual),incoming=NUM(balance.incoming);
-    if(r===null||incoming===null||incoming<0)return {severity:"missing",pct:null,settings:p};
+    if(r===null||incoming===null||incoming<0)return {severity:"missing",pct:null,settings:p,lossKw:null,afterLossKw:null,afterLossPct:null};
     const pct=incoming>0?100*r/incoming:null;
-    const severity=(r===0||Math.abs(r)<p.floorKw)?"normal":pct===null?"warning":Math.abs(pct)<=p.warnPct?"normal":Math.abs(pct)<=p.dangerPct?"warning":"danger";
-    return {severity,pct,settings:p};
+    const loss=NUM(losses?.kw),lossKw=loss!==null&&loss>=0&&loss<=incoming+p.floorKw?loss:null;
+    const left=lossKw===null?r:r-lossKw,leftPct=incoming>0?100*left/incoming:null;
+    const severity=(left===0||Math.abs(left)<p.floorKw)?"normal":leftPct===null?"warning":Math.abs(leftPct)<=p.warnPct?"normal":Math.abs(leftPct)<=p.dangerPct?"warning":"danger";
+    return {severity,pct,settings:p,lossKw,afterLossKw:lossKw===null?null:left,afterLossPct:lossKw===null?null:leftPct};
   }
   // Compare on one common scale. Never turn unavailable readings into zero,
   // or imply that the residual is a measured load or loss.
@@ -516,6 +522,35 @@
     if(Object.entries(result.totals).some(([k,v])=>!same(v,s.totals?.[k]))||
       ["incoming","outgoing","residual","threshold"].some(k=>!same(result[k],s[k])))return missing;
     return result;
+  }
+  // p3_0195 (inverter power losses, W) from the same first frames as the
+  // balance. Both devices must report it; no latest-per-field substitution.
+  function pairedLosses(snap){
+    const p=snap?.paired_snapshot,b=p?.state==="available"?p:null;
+    if(!b||!Array.isArray(b.devices)||b.devices.length!==2||!Array.isArray(b.frame_ids))return null;
+    const lo=historyMicros(b.first_at),hi=historyMicros(b.at);
+    if(!Number.isSafeInteger(lo)||!Number.isSafeInteger(hi))return null;
+    const parts=[];
+    for(const i of [0,1]){
+      const row=b.devices[i]?.fields?.p3_0195,v=NUM(row?.value),stamp=historyMicros(row?.observed_at_utc);
+      if(v===null||v<0||v>20000||row.unit!=="W"||row.frame_id!==b.frame_ids[i]||
+        !/^[0-9a-f]{64}$/.test(row.mapping_revision||"")||!Number.isSafeInteger(stamp)||stamp<lo||stamp>hi)return null;
+      parts.push(v/1000);
+    }
+    return Object.freeze({kw:parts[0]+parts[1],parts:Object.freeze(parts),batchId:b.batch_id,source:"p3_0195"});
+  }
+  // A manual entry on the battery page wins. Otherwise use the configured
+  // battery passport: nominal energy and the manufacturer's recommended DoD.
+  function batteryEstimateDefaults(saved,passport){
+    const ok=(v,lo,hi)=>(typeof v==="number"||typeof v==="string"&&String(v).trim()!=="")&&Number.isFinite(Number(v))&&Number(v)>=lo&&Number(v)<=hi;
+    const s=saved&&typeof saved==="object"?saved:{};
+    const prof=passport?.state==="configured"?passport.profile:null;
+    const nominal=NUM(prof?.nominal_kwh),dod=NUM(prof?.recommended_dod_pct);
+    const capacity=ok(s.capacity,.01,10000)?Number(s.capacity):nominal!==null&&nominal>=.01&&nominal<=10000?nominal:null;
+    const reserve=ok(s.reserve,0,100)?Number(s.reserve):dod!==null&&dod>0&&dod<=100?100-dod:null;
+    const manual=ok(s.capacity,.01,10000)&&ok(s.reserve,0,100);
+    const source=capacity===null||reserve===null?null:manual?"manual":ok(s.capacity,.01,10000)||ok(s.reserve,0,100)?"mixed":"passport";
+    return {capacity,reserve,source};
   }
   // Retain the two grid hypotheses separately. An unavailable GEN or CT
   // must not hide the independent phase sums at the office.
@@ -1569,6 +1604,6 @@
     return {order:p.order==="weather-first"?"weather-first":"energy-first",
             weather:p.weather!==false,energy:p.energy!==false};
   }
-  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
+  return Object.freeze({installedMppt,mpptAtCursor,siteHistory,loadSiteHistory,siteEnergySummary,siteHourly,siteHourlyCsv,siteGridComparison,siteGridCsv,kyivHour,SITE_ENERGY_KEYS,siteRollupView,siteRollupComparison,siteRollupCsv,siteHistoryRows,siteHistoryCsv,loadCommonHistory,loadAlignedHistory,loadBranchHistory,intervalCoverage,commonHistoryRows,loadPairedHistory,pairedHistoryRows,archivePairAt,loadArchivePair,archivePairValues,archivePairBalance,archiveTopologyBalance,topologyBalance,pairedLosses,batteryEstimateDefaults,siteDiagnostics,systemProjection,telemetryState,historyMicros,historyStamp,historyPoint,overviewModulePreferences,overviewPreferences,OVERVIEW_KPIS,OVERVIEW_SERIES,snapshot,uiNumber,uiMetric,uiReading,uiTime,SERIES_COLORS,uiBalanceSettings,uiBalanceReview,uiBalanceComparison,uiPowerSign,uiSampleStats,uiForecastPeak,uiBalanceParts,uiVerifiedReading,uiPhaseState,uiMpptComparison,uiForecastDays,frameBalance,provisionalBalance,pairedBalance,read,fmt,pretty,ukTime,formatNumber,pairedMetricText,displayTime,readingFreshness,normalizeHistory,sharedFlow,reportedFlow,overviewReading,overviewFlow,uiExchangeState,reportedInverterFlows,pvFlow,inverterFlows,flowAppearance,evaluateEpisodes,batteryEstimate,batteryEvidence,
     historicalValue,differing,POWER_KEYS,SHARED_KEYS});
 });

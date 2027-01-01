@@ -248,3 +248,22 @@ function pairedSite(){
  assert.equal(M.siteDiagnostics(liveView(p),now+121000),null);
 }
 console.log("RAKURS_V166_SITE_OFFICE_GRID_CT_GEN=PASS");
+
+// p3_0195 from the two first frames of the same batch; any mismatch hides it.
+{
+  const rev="b".repeat(64);
+  const p=fixture();
+  p.devices=[{device_id:1,fields:{p3_0195:{value:"89",unit:"W",frame_id:1,observed_at_utc:first,mapping_revision:rev}}},
+             {device_id:2,fields:{p3_0195:{value:"124",unit:"W",frame_id:2,observed_at_utc:"2026-12-06T11:24:09.718024Z",mapping_revision:rev}}}];
+  const loss=M.pairedLosses(snap(p));
+  assert.ok(Math.abs(loss.kw-.213)<1e-9);
+  assert.deepEqual([...loss.parts],[.089,.124]);
+  const wrongFrame=structuredClone(p);wrongFrame.devices[1].fields.p3_0195.frame_id=4;
+  assert.equal(M.pairedLosses(snap(wrongFrame)),null);
+  const missing=structuredClone(p);delete missing.devices[0].fields.p3_0195;
+  assert.equal(M.pairedLosses(snap(missing)),null);
+  const outside=structuredClone(p);outside.devices[0].fields.p3_0195.observed_at_utc="2026-12-06T11:20:00Z";
+  assert.equal(M.pairedLosses(snap(outside)),null);
+  const kw=structuredClone(p);kw.devices[0].fields.p3_0195.unit="kW";
+  assert.equal(M.pairedLosses(snap(kw)),null);
+}
