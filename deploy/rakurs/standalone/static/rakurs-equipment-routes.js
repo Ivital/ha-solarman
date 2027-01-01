@@ -11,8 +11,8 @@
     bms_soc:["bms","SOC BMS","%"],
     bms_voltage:["bms","Напруга BMS","В"],
     bms_current:["bms","Струм BMS (останній прийнятий звіт)","А"],
-    bms_max_charge_current:["bms","Максимальний струм заряджання BMS","А"],
-    bms_max_discharge_current:["bms","Максимальний струм розряджання BMS","А"],
+    bms_max_charge_current:["bms","Ліміт BMS: максимальний струм заряджання","А"],
+    bms_max_discharge_current:["bms","Ліміт BMS: максимальний струм розряджання","А"],
     bms_temperature:["bms","Температура BMS","°C"],
     grid_status:["grid","Стан Grid · біт звіту",""],
     grid_power_factor:["grid","Коефіцієнт потужності · локальний звіт","%"],
@@ -3685,7 +3685,7 @@ function renderTechnicalSummary(groups,values,host=main,estimateHost=null,passpo
   const box=element("section","product-analytics bms-summary");
   add(box,element("h2","","Діагностика BMS"),element("p","subtle","CAN BMS підключено лише до Deye №1. Актуальні звіти до 120 с; SOC і температура інвертора наведені окремо від BMS. Звіти BMS не підтверджують стан кожного модуля. Старі записи наведено окремо."));
   const overview=element("div","product-phase-grid"),cards=new Map();
-  for(const [key,label] of [["battery_soc","SOC"],["battery_soh","SOH"],["battery_temperature","Температура АКБ"],["battery_voltage","Напруга АКБ"],["bms_soc","SOC BMS"],["bms_temperature","Температура BMS"],["bms_voltage","Напруга BMS"],["bms_charge_voltage","Напруга заряджання BMS"],["bms_charge_current","Ліміт заряджання BMS"],["bms_discharge_current","Ліміт розряджання BMS"],["bms_current","Струм BMS · останній звіт"],["bms_max_charge_current","Макс. зарядний струм"],["bms_max_discharge_current","Макс. розрядний струм"]]){
+  for(const [key,label] of [["battery_soc","SOC"],["battery_soh","SOH"],["battery_temperature","Температура АКБ"],["battery_voltage","Напруга АКБ"],["bms_soc","SOC BMS"],["bms_temperature","Температура BMS"],["bms_voltage","Напруга BMS"],["bms_charge_voltage","Напруга заряджання BMS"],["bms_charge_current","Ліміт заряджання BMS"],["bms_discharge_current","Ліміт розряджання BMS"],["bms_current","Струм BMS · останній звіт"],["bms_max_charge_current","Ліміт BMS · макс. заряджання"],["bms_max_discharge_current","Ліміт BMS · макс. розряджання"]]){
     const card=element("div","product-phase-card");cards.set(key,{card,label});overview.appendChild(card);
   }
   const limitsNote=element("p","subtle"),comparison=element("div","bms-comparison");

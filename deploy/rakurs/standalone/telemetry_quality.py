@@ -7,6 +7,9 @@ from .gen_history import FIELDS as GEN_FIELDS, COUNTERS as GEN_COUNTERS
 
 WINDOW_SECONDS=900
 MAX_SECONDS=10
+BINDING_COLUMNS=("b.device_id,b.field_id,b.mapping_revision,b.signal_id,b.rule_json,"
+                 "b.start_address,b.word_count,b.serial_number,b.function_code,"
+                 "b.identity_words_json,b.identity_variants_json")
 # Policy thresholds, not guarantees of physical sampling cadence.
 CORE={
     "p3_0220":("PV",30),
@@ -77,7 +80,10 @@ def load(open_db,devices,enabled_slots):
         fields=tuple(k for typ,k in specs(1) if typ=="field")
         signals=tuple(k for typ,k in specs(1) if typ=="signal")
         marks=lambda seq: ",".join(["%s"]*len(seq))
-        bindings=query("SELECT b.device_id,b.field_id,b.mapping_revision,b.signal_id,f.field_key,f.unit,s.signal_key "
+        # The full identity columns are required: query_points reads samples
+        # by approved_mapping_revisions(binding). Without identity_variants_json
+        # an approved firmware identity (C060 -> C062) looks like zero samples.
+        bindings=query("SELECT "+BINDING_COLUMNS+",f.field_key,f.unit,s.signal_key "
                        "FROM rakurs_decoder_bindings b JOIN rakurs_devices d ON d.id=b.device_id "
                        "AND d.serial_number=b.serial_number JOIN rakurs_modbus_fields f ON f.id=b.field_id "
                        "LEFT JOIN rakurs_signals s ON s.id=b.signal_id WHERE b.enabled=1 AND b.function_code=3 "

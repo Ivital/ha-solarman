@@ -584,10 +584,13 @@ async function renderParallel(cycle) {
   function paintLiveBalance(){
   liveBalance.replaceChildren();
   const balance=system.balance;
-  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами.":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
+  add(liveBalance,element("h2","","Миттєвий баланс · Генератор"),element("p","subtle",balance.state==="available"?"Оцінка на тому самому пакеті, що на головній. Фізичний підсумок не підтверджений. Нев’язка не є виміряними втратами; «Після втрат» віднімає звіт p3_0195 обох Deye з цього ж пакета.":"Немає повного підтвердженого пакета з генератором; баланс не розраховано."));
   if(balance.state==="available"){
     const tiles=element("div","weather-stats");
-    for(const [label,v] of [["PV",system.values.pv_power?.number],["Генератор",system.values.generator_power?.number],["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]]){
+    const review=model.uiBalanceReview(balance,null,system.losses);
+    const tilesList=[["PV",system.values.pv_power?.number],["Генератор",system.values.generator_power?.number],["Надходження",balance.incoming],["Витрати",balance.outgoing],["Нев’язка",balance.residual]];
+    if(review.lossKw!==null)tilesList.push(["Втрати інверторів (звіт Deye)",review.lossKw],["Після втрат",review.afterLossKw]);
+    for(const [label,v] of tilesList){
       const tile=element("div","weather-stat");add(tile,element("small","",label),element("strong","",v==null?"—":model.pretty(v,3)+" кВт"));tiles.appendChild(tile);
     }
     add(liveBalance,tiles,element("p","subtle","Координата пакета: "+time(system.at)+" · Δt "+model.pretty(balance.span_seconds,3)+" с"));

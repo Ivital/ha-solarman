@@ -1646,11 +1646,13 @@
     else delete frameQuality.dataset.batchId;
     frameQuality.dataset.estimated=String(balance.estimated===true);
     frameQuality.dataset.review=String(balance.review===true);
-    const losses=balance.state==="available"&&displayed.paired_mode&&!balance.archive?M.pairedLosses(displayed):null;
+    const losses=balance.state!=="available"?null:balance.archive?M.archivePairLosses(displayed.archive_pair):
+      displayed.paired_mode?M.pairedLosses(displayed):null;
     const indication=M.uiBalanceReview(balance,balanceReviewSettings,losses);
     frameQuality.dataset.severity=indication.severity;
     scope.lastInstantPct=balance.state==="available"&&Number.isFinite(indication.pct)?indication.pct:null;
-    root.dispatchEvent(new root.CustomEvent("rakurs:balance-method",{detail:{key:"instant",pct:scope.lastInstantPct}}));
+    scope.lastInstantAfterLossPct=balance.state==="available"&&Number.isFinite(indication.afterLossPct)?indication.afterLossPct:null;
+    root.dispatchEvent(new root.CustomEvent("rakurs:balance-method",{detail:{key:"instant",pct:scope.lastInstantPct,afterLossPct:scope.lastInstantAfterLossPct}}));
     const summary=h("div","rv7-frame-summary"),label=h("strong","",balance.estimated?"Орієнтовний баланс":"Миттєвий баланс"),note=h("small","rv7-frame-note");
     const reasons={missing:"Недостатньо синхронних показників",unit_mismatch:"Несумісні одиниці",unaligned:"Різний час показників",conflict:"Розбіжність спільних звітів",invalid:"Некоректні значення"};
     const link=h("a","rv7-link","Аналітика інверторів");link.href="#/parallel";
@@ -1682,7 +1684,7 @@
       const residual=put(h("div","rv7-frame-value rv7-frame-residual"),h("small","","Нев’язка"),residualNumber);
       if(indication.lossKw!==null){
         const lossRow=put(h("div","rv7-frame-part"),h("span","rv7-frame-part-name","Втрати інверторів (звіт Deye)"),h("span","",M.uiMetric(indication.lossKw,"кВт")));
-        lossRow.title="p3_0195 обох Deye з того самого парного пакета: "+losses.parts.map(v=>M.uiMetric(v,"кВт")).join(" + ");
+        lossRow.title="p3_0195 обох Deye з того самого "+(balance.archive?"архівного ":"")+"парного пакета: "+losses.parts.map(v=>M.uiMetric(v,"кВт")).join(" + ");
         const left=metric(signed(indication.afterLossKw,3)+" кВт","rv7-residual-numbers");
         if(indication.afterLossPct!==null)left.appendChild(h("span","rv7-residual-percent"," · "+signed(indication.afterLossPct,2)+"%"));
         residual.appendChild(lossRow);
@@ -1819,7 +1821,7 @@
     if(view==="day"&&dayDetail===undefined)root.dispatchEvent(new root.CustomEvent("rakurs:energy-load-request"));
    }
    nowButton.onclick=()=>selectBalance("now");dayButton.onclick=()=>selectBalance("day");
-   const methods={instant:scope.lastInstantPct??null,power:null,counters:null};
+   const methods={instant:scope.lastInstantPct??null,power:null,counters:null},afterLoss={instant:scope.lastInstantAfterLossPct??null};
    const methodsHost=h("div","rv7-balance-methods");
    function paintMethods(){
     if(methods.instant==null&&methods.power==null&&methods.counters==null){methodsHost.replaceChildren();return;}
@@ -1827,12 +1829,15 @@
     row.appendChild(h("strong","overview-methods-title","Нев’язка за методами"));
     for(const [key,name,hint] of [["instant","Миттєвий","поточний кадр, потужності"],["power","За потужністю","за вибраний період, з генератором"],["counters","За лічильниками","накопичувальні лічильники, без генератора"]]){
      const v=methods[key],tile=h("div","overview-methods-tile");tile.dataset.method=key;
-     put(tile,h("small","",name),h("strong","",Number.isFinite(v)?(v>0?"+":"")+M.uiNumber(v,2)+" %":"—"),h("span","overview-methods-hint",hint));row.appendChild(tile);
+     put(tile,h("small","",name),h("strong","",Number.isFinite(v)?(v>0?"+":"")+M.uiNumber(v,2)+" %":"—"),h("span","overview-methods-hint",hint));
+     const a=afterLoss[key];
+     if(Number.isFinite(v)&&Number.isFinite(a))tile.appendChild(h("span","overview-methods-hint","після звітних втрат інверторів: "+(a>0?"+":"")+M.uiNumber(a,2)+" %"));
+     row.appendChild(tile);
     }
-    row.appendChild(h("p","overview-profile-description","Три способи порахувати той самий баланс. Близькі значення означають стійке розходження вимірів; це не виміряні втрати."));
+    row.appendChild(h("p","overview-profile-description","Три способи порахувати той самий баланс. Близькі значення означають стійке розходження вимірів; це не виміряні втрати. Звіт втрат інверторів (p3_0195) є лише в пакетах, тому його віднімаємо тільки з миттєвого балансу; за період втрати ще не накопичуються."));
     methodsHost.replaceChildren(row);
    }
-   const onMethod=event=>{const d=event.detail||{};if(d.key in methods){methods[d.key]=Number.isFinite(d.pct)?d.pct:null;paintMethods();}};
+   const onMethod=event=>{const d=event.detail||{};if(d.key in methods){methods[d.key]=Number.isFinite(d.pct)?d.pct:null;if(d.key in afterLoss)afterLoss[d.key]=Number.isFinite(d.afterLossPct)?d.afterLossPct:null;paintMethods();}};
    const onDay=event=>{dayDetail=event.detail===undefined?undefined:event.detail;paintDay();};
    root.addEventListener("rakurs:balance-method",onMethod);root.addEventListener("rakurs:balance-day",onDay);
    scope.balanceDispose=()=>{root.removeEventListener("rakurs:balance-method",onMethod);root.removeEventListener("rakurs:balance-day",onDay);};
